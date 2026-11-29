@@ -59,7 +59,7 @@ fun EpiseerrWebviewScreen(
         onDispose {
             if (window != null && isTouchDevice) {
                 WindowInsetsControllerCompat(window, window.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                    .show(WindowInsetsCompat.Type.navigationBars())
             }
         }
     }

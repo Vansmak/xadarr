@@ -285,7 +285,7 @@ fun PlayerScreen(
         onDispose {
             if (window != null && deviceType != com.arflix.tv.util.DeviceType.TV) {
                 val controller = androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
-                controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                controller.show(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
             }
         }
     }

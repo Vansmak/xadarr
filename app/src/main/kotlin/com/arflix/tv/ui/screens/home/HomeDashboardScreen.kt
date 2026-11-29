@@ -282,7 +282,14 @@ fun HomeDashboardScreen(
         }
     }
 
-    BackHandler { /* Home is the mobile landing screen — nothing above it to pop to. */ }
+    // Home is the mobile landing screen -- nothing above it to pop to, so Back leaves the app
+    // (Joe, 2026-11-29: swiping back should return to Fully Kiosk like Xadarr Music does).
+    // moveTaskToBack keeps Xadarr alive instead of finishing it, so reopening is instant.
+    BackHandler {
+        var c: android.content.Context? = context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        (c as? android.app.Activity)?.moveTaskToBack(true)
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(LiveColors.Bg)) {
         if (uiState.loading) {

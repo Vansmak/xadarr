@@ -354,7 +354,11 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
             WindowInsetsControllerCompat(window, window.decorView).apply {
-                show(WindowInsetsCompat.Type.systemBars())
+                show(WindowInsetsCompat.Type.navigationBars())
+                // Joe, 2026-11-29: full screen like Xadarr Music (also inside Fully Kiosk) --
+                // status bar hidden, a swipe down from the top shows it briefly.
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.statusBars())
                 isAppearanceLightStatusBars = false      // white icons on dark bg
                 isAppearanceLightNavigationBars = false  // white icons on dark bg
             }
@@ -619,6 +623,9 @@ class MainActivity : ComponentActivity() {
                 WindowInsetsControllerCompat(window, window.decorView).apply {
                     hide(WindowInsetsCompat.Type.systemBars())
                 }
+            } else {
+                WindowInsetsControllerCompat(window, window.decorView)
+                    .hide(WindowInsetsCompat.Type.statusBars())
             }
         }
     }
