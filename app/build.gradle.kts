@@ -31,8 +31,8 @@ android {
         // Fire TV devices can be as low as Android 7.1 (API 25) or lower depending on model/OS.
         minSdk = 23
         targetSdk = 35
-        versionCode = 385
-        versionName = "2.63"
+        versionCode = 386
+        versionName = "2.64"
         buildConfigField("String", "GITHUB_OWNER", "\"Vansmak\"")
         buildConfigField("String", "GITHUB_REPO", "\"xadarr\"")
 

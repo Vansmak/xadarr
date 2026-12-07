@@ -21,6 +21,8 @@ data class MaPlayer(
     val syncedTo: String? = null,
     /** Set when this "speaker" is a phone running Xadarr (see PhoneSpeaker). */
     val phoneClientId: String? = null,
+    /** Sonos model ("Arc", "Play", ...), used to pick a room's main speaker. */
+    val model: String = "",
 ) {
     /** The phone in your hand. */
     val isThisDevice get() = phoneClientId != null && phoneClientId == PhoneSpeaker.myClientId
@@ -49,6 +51,30 @@ fun List<MaPlayer>.roomClashFor(target: MaPlayer): MaRoomClash {
             target.syncedTo != it.id && target.id !in it.groupMembers
     }
     return MaRoomClash(others.filter { it.isPlaying }, others.filter { it.state == "paused" })
+}
+
+/**
+ * Sonos speakers sharing one room name are one room (Joe, 2026-12-06: the new Play speakers are
+ * the Main Bedroom Arc's surrounds, but MA listed all three as separate "Main Bedroom" players and
+ * the Shield followed one that wasn't playing). One stays visible -- the one playing, else the
+ * soundbar -- and the rest are folded under it like grouped members (syncedTo = that one).
+ */
+private val SOUNDBARS = setOf("arc", "arc ultra", "beam", "ray", "playbar", "playbase", "amp", "port")
+
+fun List<MaPlayer>.mergeSameNameRooms(): List<MaPlayer> {
+    val dupes = filter { it.provider == "sonos" && it.visible }.groupBy { it.name.trim().lowercase() }.filterValues { it.size > 1 }
+    if (dupes.isEmpty()) return this
+    val fold = mutableMapOf<String, String>()
+    dupes.values.forEach { room ->
+        val main = room.sortedWith(
+            compareByDescending<MaPlayer> { it.isPlaying }
+                .thenByDescending { it.isGroupLeader }
+                .thenByDescending { it.model.lowercase() in SOUNDBARS }
+                .thenBy { it.id }
+        ).first()
+        room.filter { it.id != main.id }.forEach { fold[it.id] = main.id }
+    }
+    return map { p -> fold[p.id]?.let { p.copy(visible = false, syncedTo = it) } ?: p }
 }
 
 data class MaQueueItem(
@@ -163,6 +189,7 @@ internal object MaParse {
             provider = o.optString("provider"),
             syncedTo = syncedTo,
             phoneClientId = phoneClientId,
+            model = o.optJSONObject("device_info")?.optString("model").orEmpty(),
         )
     }
 

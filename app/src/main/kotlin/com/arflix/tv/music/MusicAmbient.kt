@@ -167,7 +167,15 @@ fun MusicAmbientNow(viewModel: MusicViewModel, sleepingSoon: Boolean = false) {
         next = curIdx?.let { ui.queueItems.getOrNull(it + 1) },
         title = ui.queue?.current?.name ?: ui.selectedPlayer?.nowTitle,
         artist = ui.queue?.current?.artist ?: ui.selectedPlayer?.nowArtist,
-        room = ui.selectedPlayer?.name,
+        // Joe, 2026-12-06: a grouped room read just "Main Bedroom" -- name every room in the group.
+        room = ui.selectedPlayer?.let { p ->
+            if (!p.isGroupLeader) p.name else {
+                val names = p.groupMembers.mapNotNull { id -> ui.players.firstOrNull { it.id == id }?.name }
+                val rooms = (listOf(p.name) + names).distinctBy { it.lowercase() }
+                val unnamed = p.groupMembers.count { id -> id != p.id && ui.players.none { it.id == id } }
+                rooms.joinToString(" + ") + if (unnamed > 0) " +$unnamed" else ""
+            }
+        },
         imageUrl = ui.queue?.current?.imageUrl ?: ui.selectedPlayer?.nowImageUrl,
         elapsedSec = remember(tick, ui.elapsedSec, ui.elapsedAtMs, ui.isPlaying) { viewModel.currentElapsed() },
         artistInfo = artistInfo,

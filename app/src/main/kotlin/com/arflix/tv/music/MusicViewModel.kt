@@ -144,7 +144,7 @@ class MusicViewModel @Inject constructor(
 
     private suspend fun loadAll() {
         val players = runCatching { repo.command("players/all") as? JSONArray }.getOrNull() ?: return
-        val parsed = (0 until players.length()).mapNotNull { players.optJSONObject(it)?.let { o -> MaParse.player(o, repo) } }
+        val parsed = (0 until players.length()).mapNotNull { players.optJSONObject(it)?.let { o -> MaParse.player(o, repo) } }.mergeSameNameRooms()
         val visible = parsed.filter { it.visible }.sortedBy { it.name.lowercase() }
         val speakers = parsed.filter { it.provider == "sonos" }.sortedBy { it.name.lowercase() }
         // Which room to show: this TV's home room on open (Xadarr Music), else the followed or
@@ -209,6 +209,11 @@ class MusicViewModel @Inject constructor(
             "player_updated" -> {
                 val o = e.data as? JSONObject ?: return
                 val p = MaParse.player(o, repo)
+                // Same-name speakers (a soundbar and its surrounds) are folded into one room;
+                // re-fold from a full load rather than patching one of them in on its own.
+                if (p.provider == "sonos" && _ui.value.speakers.any { it.id != p.id && it.name.trim().equals(p.name.trim(), true) }) {
+                    loadAll(); return
+                }
                 val before = _ui.value.selectedPlayer
                 _ui.update { s ->
                     val others = s.players.filterNot { it.id == p.id }
