@@ -16,6 +16,7 @@ data class MaPlayer(
     val nowTitle: String?,
     val nowArtist: String?,
     val nowImageUrl: String?,
+    val nowAlbum: String? = null,
     val provider: String = "",
     /** The leader this speaker is grouped under, or null when it plays on its own. */
     val syncedTo: String? = null,
@@ -92,6 +93,9 @@ data class MaQueueItem(
     val plainLyrics: String? = null,
     /** The first artist's MA uri, for its fanart on the screensaver. */
     val artistUri: String? = null,
+    /** Set while a radio station plays: its name and logo (the song fields hold the song). */
+    val stationName: String? = null,
+    val stationImageUrl: String? = null,
 )
 
 data class MaQueue(
@@ -185,6 +189,7 @@ internal object MaParse {
                 syncedTo == null,
             nowTitle = media?.optString("title")?.takeIf { it.isNotBlank() && it != "null" },
             nowArtist = media?.optString("artist")?.takeIf { it.isNotBlank() && it != "null" },
+            nowAlbum = media?.optString("album")?.takeIf { it.isNotBlank() && it != "null" },
             nowImageUrl = repo.absoluteUrl(media?.optString("image_url")?.takeIf { it.isNotBlank() && it != "null" }),
             provider = o.optString("provider"),
             syncedTo = syncedTo,
@@ -218,7 +223,22 @@ internal object MaParse {
             lrcLyrics = media?.optJSONObject("metadata")?.optStringOrNull("lrc_lyrics"),
             plainLyrics = media?.optJSONObject("metadata")?.optStringOrNull("lyrics"),
             artistUri = media?.optJSONArray("artists")?.optJSONObject(0)?.optString("uri")?.takeIf { it.isNotBlank() },
-        )
+        ).let { item ->
+            if (media?.optString("media_type") != "radio") return@let item
+            // A radio station: the queue item is the station itself. Keep its name and logo
+            // aside; the song fields get filled from what's on air (MusicViewModel.radioNowPlaying).
+            val meta = o.optJSONObject("streamdetails")?.optJSONObject("stream_metadata")
+            item.copy(
+                name = meta?.optStringOrNull("title") ?: item.name,
+                artist = null,
+                album = item.name,
+                imageUrl = meta?.optStringOrNull("image_url") ?: item.imageUrl,
+                uri = null,
+                artistUri = null,
+                stationName = item.name,
+                stationImageUrl = item.imageUrl,
+            )
+        }
     }
 
     private fun year(media: JSONObject): Int? {

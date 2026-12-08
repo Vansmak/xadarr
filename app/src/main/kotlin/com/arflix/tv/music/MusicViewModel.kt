@@ -130,6 +130,15 @@ class MusicViewModel @Inject constructor(
                     _ui.update { if (it.lyricsKey == key) it.copy(lyrics = found, lyricsLoaded = true) else it }
                 }
         }
+        // Radio: show the song on air (title, artist, album cover) instead of the station.
+        viewModelScope.launch {
+            ui.map { st ->
+                st.queue?.current?.takeIf { it.stationName != null }?.let { cur ->
+                    val p = st.selectedPlayer
+                    cur to listOf(p?.nowTitle, p?.nowArtist, p?.nowAlbum, p?.nowImageUrl)
+                }
+            }.distinctUntilChanged().collectLatest { input -> input?.let { radioNowPlaying(it.first) } }
+        }
         viewModelScope.launch { val rooms = tv.roomsWithTv(refresh = true); _ui.update { it.copy(tvRooms = rooms) } }
         // If the socket was already up (another screen holds it), load straight away.
         if (repo.state.value == ConnectionState.CONNECTED) viewModelScope.launch { loadAll() }
@@ -197,6 +206,39 @@ class MusicViewModel @Inject constructor(
         queueRefreshJob = viewModelScope.launch {
             delay(400) // queue_items_updated tends to arrive in bursts
             loadQueueItems()
+        }
+    }
+
+    private suspend fun radioNowPlaying(cur: MaQueueItem) {
+        val station = cur.stationName ?: return
+        val p = _ui.value.selectedPlayer
+        var title = p?.nowTitle?.takeIf { !it.equals(station, true) }
+        var artist = p?.nowArtist
+        // Plain ICY streams send one "Artist - Title" line.
+        if (artist.isNullOrBlank() && title != null && " - " in title) {
+            artist = title.substringBefore(" - ").trim()
+            title = title.substringAfter(" - ").trim()
+        }
+        // A song cover sent by the station itself (Radio Paradise's channels do); MA's proxied
+        // image while a station plays is just the station logo.
+        val sentCover = p?.nowImageUrl?.takeIf { it != cur.stationImageUrl && "/imageproxy/" !in it }
+        val looked = if (sentCover == null && artist != null && title != null)
+            RadioArtwork.cached(artist, title)?.takeIf { it.isNotEmpty() } else null
+
+        fun patch(image: String?) = _ui.update { s ->
+            val q = s.queue ?: return@update s
+            val c = q.current?.takeIf { it.id == cur.id && it.stationName != null } ?: return@update s
+            val next = c.copy(
+                name = title ?: c.name,
+                artist = artist ?: c.artist,
+                album = p?.nowAlbum ?: station,
+                imageUrl = image ?: c.stationImageUrl,
+            )
+            if (next == c) s else s.copy(queue = q.copy(current = next))
+        }
+        patch(sentCover ?: looked)
+        if (sentCover == null && looked == null && artist != null && title != null) {
+            RadioArtwork.coverFor(artist, title)?.let { patch(it) }
         }
     }
 
