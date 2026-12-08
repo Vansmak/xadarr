@@ -549,9 +549,12 @@ class MusicViewModel @Inject constructor(
             val recentJob = async { list("music/recently_played_items", JSONObject().put("limit", 24)) }
             val playlistsJob = async { list("music/playlists/library_items", JSONObject().put("limit", 300).put("order_by", "last_played_desc")) }
             val albumsJob = async { list("music/albums/library_items", JSONObject().put("limit", 24).put("order_by", "random")) }
+            // Favourited radio stations (heart a station in MA, e.g. Radio Paradise).
+            val stationsJob = async { list("music/radios/library_items", JSONObject().put("favorite", true).put("limit", 50)) }
             val recent = recentJob.await()
             val playlistsArr = playlistsJob.await()
             val albums = albumsJob.await()
+            val stations = MaParse.mediaItems(stationsJob.await(), repo).map { it.copy(subtitle = "Radio station") }
 
             // Split playlists: the ones you made (editable), Spotify's and MA's own mixes, and
             // ones you follow from other people.
@@ -586,6 +589,7 @@ class MusicViewModel @Inject constructor(
             items += action("radio", "Surprise radio", "Endless radio from a random artist in your library")
             items += action("new", "Newly added", "The latest songs in your library")
             section("recent", "Recently played", MaParse.mediaItems(recent, repo), 5)
+            section("stations", "Stations", stations, 6)
             section("yours", "Your playlists", yours, 6)
             section("foryou", "Made for you", madeForYou, 6)
             section("albums", "Albums to try", MaParse.mediaItems(albums, repo), 5)
