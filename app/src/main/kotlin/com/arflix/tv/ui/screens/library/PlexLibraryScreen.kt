@@ -140,12 +140,20 @@ class PlexLibraryViewModel @Inject constructor(
     // relevance-sorted `uiState.items` so relevance data arriving later (or loadMore
     // appending more pages) can just re-sort this instead of re-fetching.
     private var rawItems: List<PlexLibraryItem> = emptyList()
+    // How many items Plex's paged order has actually served (rawItems may also hold shows pulled
+    // in early because they have a new episode, which mustn't shift the next page's offset).
+    private var fetchedCount = 0
     private var newEpisodeAddedMsByKey: Map<String, Long> = emptyMap()
     private var watchedRankByKey: Map<String, Int> = emptyMap()
     private var subtitleByRatingKey: Map<String, String> = emptyMap()
 
     fun load(mediaType: MediaType) {
-        if (loadedMediaType == mediaType && _uiState.value.items.isNotEmpty()) return
+        if (loadedMediaType == mediaType && _uiState.value.items.isNotEmpty()) {
+            // Coming back to an already-loaded grid: quietly re-check for new downloads so a
+            // freshly imported episode shows up without restarting the app.
+            if (mediaType == MediaType.TV) viewModelScope.launch { loadRelevanceData() }
+            return
+        }
         loadedMediaType = mediaType
         rawItems = emptyList()
         newEpisodeAddedMsByKey = emptyMap()
@@ -155,6 +163,7 @@ class PlexLibraryViewModel @Inject constructor(
             _uiState.value = PlexLibraryUiState(isLoading = true)
             val page = homeServerRepository.loadPlexLibraryItems(mediaType, offset = 0, limit = PAGE_SIZE)
             rawItems = page.items
+            fetchedCount = page.items.size
             _uiState.value = if (page.items.isEmpty()) {
                 PlexLibraryUiState(
                     isLoading = false,
@@ -226,6 +235,14 @@ class PlexLibraryViewModel @Inject constructor(
             }
         newEpisodeAddedMsByKey = newEpisodeMs
 
+        // A show with a new episode but no watch history (e.g. a brand-new series) can sit past
+        // the first loaded page in Plex's watched-first order, so it would never reach the grid.
+        // Pull those in from the match pools so they sort to the top with the rest.
+        val loadedKeys = rawItems.mapTo(mutableSetOf()) { it.ratingKey }
+        val missing = (freshPool + pool).distinctBy { it.ratingKey }
+            .filter { it.ratingKey in newEpisodeMs && it.ratingKey !in loadedKeys }
+        if (missing.isNotEmpty()) rawItems = rawItems + missing
+
         // New-episode subtitle wins over a stale "where you left off" position for the same show.
         subtitleByRatingKey = watchedSubtitle + newEpisodeSubtitle
 
@@ -246,8 +263,9 @@ class PlexLibraryViewModel @Inject constructor(
         if (state.isLoading || state.isLoadingMore || !state.hasMore) return
         viewModelScope.launch {
             _uiState.value = state.copy(isLoadingMore = true)
-            val page = homeServerRepository.loadPlexLibraryItems(mediaType, offset = rawItems.size, limit = PAGE_SIZE)
-            rawItems = rawItems + page.items
+            val page = homeServerRepository.loadPlexLibraryItems(mediaType, offset = fetchedCount, limit = PAGE_SIZE)
+            fetchedCount += page.items.size
+            rawItems = (rawItems + page.items).distinctBy { it.ratingKey }
             _uiState.value = _uiState.value.copy(
                 items = sortForRelevance(rawItems),
                 isLoadingMore = false,
