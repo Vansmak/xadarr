@@ -474,6 +474,30 @@ class TvViewModel @Inject constructor(
     // device plays live TV. Device-local on purpose (plain SharedPreferences, never the synced
     // blob): every TV sits in a different room.
     private val musicRoomPrefs = appContext.getSharedPreferences("music_room", android.content.Context.MODE_PRIVATE)
+
+    // Recent channels (guide "Recent" + the hold-OK grid), per device, newest last. Each entry
+    // keeps the channel name too: ids are Dispatcharr channel numbers, which a renumbering can
+    // move, so a stale id is re-found by name (same idea as favourites).
+    private val recentPrefs = appContext.getSharedPreferences("live_recents", android.content.Context.MODE_PRIVATE)
+
+    fun savedRecentChannels(): List<Pair<String, String>> = runCatching {
+        val arr = org.json.JSONArray(recentPrefs.getString("list", "[]"))
+        (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { o -> o.optString("id") to o.optString("name") }
+                ?.takeIf { it.first.isNotBlank() }
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveRecentChannels(ids: Collection<String>) {
+        val lookup = _uiState.value.channelLookup
+        val old = savedRecentChannels().toMap()
+        val arr = org.json.JSONArray()
+        ids.forEach { id ->
+            val name = lookup[id]?.name?.trim().takeUnless { it.isNullOrEmpty() } ?: old[id].orEmpty()
+            arr.put(org.json.JSONObject().put("id", id).put("name", name))
+        }
+        recentPrefs.edit().putString("list", arr.toString()).apply()
+    }
     private val _musicRoomZoneId = kotlinx.coroutines.flow.MutableStateFlow(musicRoomPrefs.getString("zone_id", null))
     val musicRoomZoneId: StateFlow<String?> = _musicRoomZoneId.asStateFlow()
     fun setMusicRoomZone(zoneId: String) {

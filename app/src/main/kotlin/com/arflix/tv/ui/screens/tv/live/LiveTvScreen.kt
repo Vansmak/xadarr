@@ -296,7 +296,7 @@ fun LiveTvScreen(
     }
     val newGroupSet = remember(state.snapshot.newGroups) { state.snapshot.newGroups.toSet() }
     val removedGroupSet = remember(state.snapshot.removedGroups) { state.snapshot.removedGroups.toSet() }
-    var seededRecentSessionChannel by rememberSaveable { mutableStateOf(false) }
+    var seededRecentSessionChannel by remember { mutableStateOf(false) }
     // Channels pinned from a full-provider catalog search (see SearchOverlay) — not part of
     // the Dispatcharr M3U, merged in here purely for guide rendering/playback so they behave
     // like any other channel without touching IptvRepository's M3U cache pipeline.
@@ -334,11 +334,25 @@ fun LiveTvScreen(
     // 2026-08-14: "pressed something and it just returned to guide"). Single slot — a new pick
     // replaces the last one; pinning moves it into the persisted list instead.
     var ephemeralSearchPick by remember { mutableStateOf<IptvChannel?>(null) }
-    LaunchedEffect(state.tvSession.lastChannelId) {
-        if (!seededRecentSessionChannel && state.tvSession.lastChannelId.isNotBlank()) {
-            recents.value = LinkedHashSet<String>().apply { add(state.tvSession.lastChannelId) }
-            seededRecentSessionChannel = true
+    // Recents survive restarts (TvViewModel.savedRecentChannels): seeded once the channel list
+    // is loaded, so ids moved by a renumbering can be re-found by name.
+    val channelLookupReady = state.channelLookup.isNotEmpty()
+    LaunchedEffect(channelLookupReady, state.tvSession.lastChannelId) {
+        if (seededRecentSessionChannel || !channelLookupReady) return@LaunchedEffect
+        val lookup = state.channelLookup
+        val byName = lookup.values.groupBy { it.name.trim().lowercase() }
+        val seeded = LinkedHashSet<String>()
+        viewModel.savedRecentChannels().forEach { (id, name) ->
+            val resolved = id.takeIf { it in lookup && (name.isBlank() || lookup[it]?.name?.trim().equals(name, true)) }
+                ?: byName[name.trim().lowercase()]?.firstOrNull()?.id
+                ?: id.takeIf { it in lookup && name.isBlank() }
+            resolved?.let { seeded.remove(it); seeded.add(it) }
         }
+        state.tvSession.lastChannelId.takeIf { it.isNotBlank() && it !in seeded }?.let { seeded.add(it) }
+        // Anything played before the list loaded stays newest.
+        recents.value.forEach { seeded.remove(it); seeded.add(it) }
+        recents.value = seeded
+        seededRecentSessionChannel = true
     }
 
     // Enrichment runs on a background dispatcher and is published through state
@@ -801,6 +815,7 @@ fun LiveTvScreen(
     // Channel number being typed on a remote's number pad ("" when idle).
     var channelDigits by remember { mutableStateOf("") }
     var keypadOpen by remember { mutableStateOf(false) }
+    var recentsGridOpen by remember { mutableStateOf(false) }
     var okLongPressJob by remember { mutableStateOf<Job?>(null) }
     var okLongPressConsumed by remember { mutableStateOf(false) }
     // The Shows/Movies row a show or movie was started from (or whose Details were opened).
@@ -1301,6 +1316,7 @@ fun LiveTvScreen(
             set.remove(id); set.add(id)
             while (set.size > 40) set.remove(set.first())
             recents.value = set
+            if (seededRecentSessionChannel) viewModel.saveRecentChannels(set)
             viewModel.rememberTvSession(
                 lastChannelId = id,
                 lastGroupName = selectedCategoryId,
@@ -1438,7 +1454,7 @@ fun LiveTvScreen(
                         if (viewModel.roomVolumeKey(event.key, event.type == KeyEventType.KeyDown)) return@onPreviewKeyEvent true
                         // Number buttons (remotes/phone remote apps that have them): TiVo-style
                         // direct tune -- digits collect in channelDigits, tuned after a pause.
-                        if (!searchOpen && !keypadOpen && event.type == KeyEventType.KeyDown) {
+                        if (!searchOpen && !keypadOpen && !recentsGridOpen && event.type == KeyEventType.KeyDown) {
                             val digit = digitForKey(event.key)
                             if (digit != null) {
                                 if (channelDigits.length < 5) channelDigits += digit
@@ -1868,8 +1884,8 @@ fun LiveTvScreen(
                             }
                         }
                         if (ev.key == Key.DirectionCenter || ev.key == Key.Enter) {
-                            // Short press: poke the HUD. Hold: on-screen number pad (remotes with
-                            // no number buttons).
+                            // Short press: poke the HUD. Hold: recent channels grid (its last tile
+                            // opens the number pad for remotes with no number buttons).
                             when (ev.type) {
                                 KeyEventType.KeyDown -> if (ev.nativeKeyEvent.repeatCount == 0) {
                                     okLongPressConsumed = false
@@ -1877,7 +1893,7 @@ fun LiveTvScreen(
                                     okLongPressJob = fsScope.launch {
                                         delay(520L)
                                         okLongPressConsumed = true
-                                        keypadOpen = true
+                                        recentsGridOpen = true
                                     }
                                 }
                                 KeyEventType.KeyUp -> {
@@ -2546,11 +2562,38 @@ fun LiveTvScreen(
                 },
             )
         }
+        if (recentsGridOpen) {
+            val byId = enrichedState.value.index.byId
+            RecentChannelsGrid(
+                channels = recents.value.toList().asReversed()
+                    .filter { it != playingChannelId }
+                    .mapNotNull { byId[it] }
+                    .filterNot { it.isAdult },
+                nowNext = effectiveSnapshotNowNext,
+                onTune = { ch ->
+                    recentsGridOpen = false
+                    notePreviousChannel()
+                    playingChannelId = ch.id
+                    playingCatchupProgram = null
+                    focusedChannelId = ch.id
+                    focusSelectedChannelSignal += 1
+                    if (isFullScreen) runCatching { fsFocus.requestFocus() }
+                },
+                onOpenKeypad = {
+                    recentsGridOpen = false
+                    keypadOpen = true
+                },
+                onDismiss = {
+                    recentsGridOpen = false
+                    if (isFullScreen) runCatching { fsFocus.requestFocus() } else focusChannelList()
+                },
+            )
+        }
         // Guide left alone: music screensaver or back to fullscreen video (GuideScreensaver.kt).
         GuideScreensaver(
             saver = guideSaver,
             viewModel = viewModel,
-            enabled = !isTouchDevice && !isFullScreen && !searchOpen && !keypadOpen && !showRemoteModeSheet &&
+            enabled = !isTouchDevice && !isFullScreen && !searchOpen && !keypadOpen && !recentsGridOpen && !showRemoteModeSheet &&
                 libraryMenuChannel == null && libraryCellTarget == null && musicSearchPick == null && programInfoTarget == null,
             liveActive = miniPlayerState.isActive,
             liveMuted = musicInRoom,
