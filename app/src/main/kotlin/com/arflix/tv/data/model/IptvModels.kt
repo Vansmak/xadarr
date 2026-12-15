@@ -43,6 +43,11 @@ data class IptvProgram(
     val endUtcMillis: Long,
     /** 0..1 while this (library) program is downloading; the guide cell fills like a progress bar. */
     val downloadProgress: Float? = null,
+    /**
+     * Library programmes only: replaces the made-up "21:00 · 60min" line in the guide cell and the
+     * NOW/NEXT header with real dates ("Aired Jun 5, 2025 · Downloaded today").
+     */
+    val subLabel: String? = null,
 ) {
     fun isLive(atUtcMillis: Long): Boolean = atUtcMillis in startUtcMillis until endUtcMillis
     fun startsInMinutes(atUtcMillis: Long): Long = ((startUtcMillis - atUtcMillis) / 60_000L).coerceAtLeast(0L)

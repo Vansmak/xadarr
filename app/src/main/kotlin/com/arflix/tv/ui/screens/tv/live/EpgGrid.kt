@@ -207,6 +207,42 @@ fun EpgGrid(
     var pendingChannelFocusId by remember(channelsIdentity) { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
+    // Scroll just enough to show a row, with one row of context above/below, instead of pinning
+    // it to the top on every press. scrollToItem(rowIdx) on each move re-anchored the whole list
+    // every up/down, so the guide slid under a highlight that never moved -- what Joe called
+    // focus "jumping around" (2026-12-14). TiviMate-style: the highlight walks, the list follows.
+    suspend fun bringRowIntoView(rowIdx: Int) {
+        val info = channelListState.layoutInfo
+        val full = info.visibleItemsInfo.filter {
+            it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset
+        }
+        if (full.size < 3) { channelListState.scrollToItem(rowIdx); return }
+        val first = full.first().index
+        val last = full.last().index
+        val lastIdx = channels.lastIndex
+        val topOk = rowIdx > first || first == 0
+        val bottomOk = rowIdx < last || last == lastIdx
+        if (rowIdx in first..last && topOk && bottomOk) return
+        val target = if (rowIdx <= first) rowIdx - 1 else rowIdx - full.size + 2
+        channelListState.scrollToItem(target.coerceIn(0, lastIdx.coerceAtLeast(0)))
+    }
+    // Last signal/list each focus-restoring effect actually acted on. Those effects are also
+    // keyed on selectedChannelId so outside jumps (search pick, remote tune) land, but the user's
+    // own moves change it too; without this, every up/down re-ran them, re-scrolling the list and
+    // (in the programme grid) yanking focus back to the channel column or to "now".
+    val handledFocusSignal = remember { arrayOfNulls<Any>(2) }
+    // Channels this grid itself just reported focused. selectedChannelId trails the real focus by
+    // a recomposition, so on a quick run of presses it arrives as a channel already passed; it must
+    // not count as an outside jump, or the effects pull focus back to it and swallow the presses
+    // in between (office Onn, 2026-12-14: 6 quick downs moved 3 rows).
+    val reportedFocusIds = remember { ArrayDeque<String>() }
+    fun reportFocused(ch: EnrichedChannel) {
+        reportedFocusIds.remove(ch.id)
+        reportedFocusIds.addLast(ch.id)
+        while (reportedFocusIds.size > 12) reportedFocusIds.removeFirst()
+        onChannelFocused(ch)
+    }
+    val handledEpgSignal = remember { arrayOfNulls<Any>(2) }
     // Holds the in-flight keepChannelFocus() job so a new up/down move cancels the previous
     // one instead of racing it. Holding the key repeats moveChannelFocus() faster than each
     // scrollToItem()+retry-loop coroutine finishes; without cancellation, an older job's
@@ -221,7 +257,7 @@ fun EpgGrid(
         if (requesters.isEmpty()) return false
         val safeTargetIdx = targetIdx.coerceIn(0, requesters.lastIndex)
         scope.launch {
-            channelListState.scrollToItem(rowIdx)
+            bringRowIntoView(rowIdx)
             // Verify it took, and retry if not. Right after a popup menu closes, Compose
             // re-homes focus from the removed menu onto the grid itself in the same frame, and
             // a one-shot requestFocus() here silently lost that race: focus sat on a node with
@@ -229,11 +265,28 @@ fun EpgGrid(
             // the Shield). Stops as soon as any cell gains focus, so it can't yank the user back
             // if they've already moved on.
             val start = cellFocusSeq[0]
+            val keepX = hScroll.value
             repeat(8) {
                 val target = programFocusRequesters[channel.id]?.getOrNull(safeTargetIdx) ?: return@launch
                 runCatching { target.requestFocus() }
                 withFrameNanos { }
-                if (cellFocusSeq[0] != start) return@launch
+                if (cellFocusSeq[0] != start) {
+                    // Focusing a long programme (a game that began an hour ago) makes Compose
+                    // scroll its *start* into view, so up/down through the 23:00 column snapped
+                    // the guide back to 21:30 (office Onn, 2026-12-14). If it also covers the
+                    // time already on screen, put the view back where the user was looking.
+                    val t = programFocusTargets[channel.id]?.getOrNull(safeTargetIdx)
+                    if (t != null) {
+                        val startPx = with(density) { (t.startMin * pxPerMin).dp.toPx() }
+                        val endPx = with(density) { (t.endMin * pxPerMin).dp.toPx() }
+                        val margin = with(density) { 48.dp.toPx() }
+                        if (startPx < keepX && endPx > keepX + margin) {
+                            withFrameNanos { }
+                            hScroll.scrollTo(keepX)
+                        }
+                    }
+                    return@launch
+                }
                 delay(30L)
             }
         }
@@ -271,7 +324,7 @@ fun EpgGrid(
         // events), which is the only signal that should ever drive visible UI.
         focusMoveJobHolder[0]?.cancel()
         focusMoveJobHolder[0] = scope.launch {
-            channelListState.scrollToItem(rowIdx)
+            bringRowIntoView(rowIdx)
             delay(16L)
             // heldStep() (ChannelRow.kt) widens the jump to up to 8 rows per key-repeat the
             // longer Up/Down is held, so a fast hold can land rowIdx well outside the LazyColumn's
@@ -352,6 +405,10 @@ fun EpgGrid(
         val id = selectedChannelId ?: return@LaunchedEffect
         val idx = channels.indexOfFirst { it.id == id }
         if (idx < 0) return@LaunchedEffect
+        if (handledFocusSignal[0] == focusSelectedChannelSignal && handledFocusSignal[1] == channelsIdentity &&
+            id in reportedFocusIds) return@LaunchedEffect // the user's own move, not an outside jump
+        handledFocusSignal[0] = focusSelectedChannelSignal
+        handledFocusSignal[1] = channelsIdentity
         activeChannelFocusId = id
         pendingChannelFocusId = id
         channelListState.scrollToItem(idx)
@@ -389,6 +446,10 @@ fun EpgGrid(
         val id = selectedChannelId ?: return@LaunchedEffect
         val idx = channels.indexOfFirst { it.id == id }
         if (idx < 0) return@LaunchedEffect
+        if (handledEpgSignal[0] == focusEpgSignal && handledEpgSignal[1] == channelsIdentity &&
+            id in reportedFocusIds) return@LaunchedEffect // moving between programme rows
+        handledEpgSignal[0] = focusEpgSignal
+        handledEpgSignal[1] = channelsIdentity
         val nowMin = ((System.currentTimeMillis() - windowStartMillis) / 60_000L).toInt()
         repeat(6) {
             if (requestNearestProgramFocus(idx, nowMin)) return@LaunchedEffect
@@ -609,7 +670,7 @@ fun EpgGrid(
                                     }
                                     pendingChannelFocusId = null
                                     activeChannelFocusId = ch.id
-                                    onChannelFocused(ch)
+                                    reportFocused(ch)
                                 },
                                 onMoveLeft = onMoveLeftFromChannels,
                                 onMoveRight = {
@@ -689,10 +750,16 @@ fun EpgGrid(
                                     onFocused = {
                                         cellFocusSeq[0]++
                                         if (focusMode == EpgGridFocusMode.Epg) {
-                                            onChannelFocused(ch)
+                                            activeChannelFocusId = ch.id
+                                            reportFocused(ch)
                                         }
                                     },
-                                    onMoveVertically = { targetRowIdx, anchorStartMin ->
+                                    onMoveVertically = { targetRowIdx, cellStartMin ->
+                                        // The time cursor never goes earlier than what's on screen:
+                                        // stepping through a game that began at 21:30 used to drag
+                                        // the next row's pick (and the view) back to 21:30.
+                                        val leftEdgeMin = with(density) { hScroll.value.toDp().value / pxPerMin }.toInt()
+                                        val anchorStartMin = maxOf(cellStartMin, leftEdgeMin + 15)
                                         if (!requestNearestProgramFocus(targetRowIdx, anchorStartMin)) {
                                             val clampedIdx = targetRowIdx.coerceIn(0, channels.lastIndex)
                                             keepChannelFocus(clampedIdx)
@@ -708,6 +775,7 @@ fun EpgGrid(
                                     rowIdx = idx,
                                     focusRequesters = programFocusRequesters,
                                     focusTargets = programFocusTargets,
+                                    hScrollPx = { hScroll.value },
                                 )
                                 } // epgReady
                             }
@@ -774,7 +842,9 @@ private fun ProgramsRow(
     rowIdx: Int,
     focusRequesters: MutableMap<String, List<FocusRequester>>,
     focusTargets: MutableMap<String, List<ProgramFocusTarget>>,
+    hScrollPx: () -> Int = { 0 },
 ) {
+    val density = LocalDensity.current
     val nowMillis = clockTickMillis
     Box(
         modifier = Modifier
@@ -871,6 +941,7 @@ private fun ProgramsRow(
                     },
                     rowHeight = rowHeight,
                     focusRequester = rowFocusRequesters.getOrNull(focusableIndex),
+                    stickyInsetPx = { hScrollPx() - with(density) { offset.roundToPx() } },
                     modifier = Modifier.offset(x = offset),
                 )
             }

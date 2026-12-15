@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -75,6 +76,12 @@ fun ProgramCell(
     onMoveDown: () -> Boolean = { false },
     rowHeight: androidx.compose.ui.unit.Dp = LiveDims.EpgRowHeight,
     focusRequester: FocusRequester? = null,
+    /**
+     * How far (px) the guide's visible left edge sits past this cell's start. The text is kept
+     * there, like TiviMate, so a long programme that began before the visible window (a game,
+     * a movie) still shows its title instead of a blank box. Read at layout time only.
+     */
+    stickyInsetPx: () -> Int = { 0 },
     modifier: Modifier = Modifier,
 ) {
     val deviceType = LocalDeviceType.current
@@ -222,12 +229,22 @@ fun ProgramCell(
             )
         }
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    val minText = 90.dp.roundToPx()
+                    val inset = stickyInsetPx().coerceIn(0, (constraints.maxWidth - minText).coerceAtLeast(0))
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth - inset)
+                    )
+                    layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
+                },
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val nowMs = clockTickMillis
-                if (isNow) {
+                // Library programmes (subLabel set) aren't broadcasts: no LIVE badge, the dates say it.
+                if (isNow && program.subLabel == null) {
                     Badge("LIVE", Color.White, LiveColors.LiveRed)
                     Spacer(Modifier.size(6.dp))
                 } else if (isPast && isCatchupSupported) {
@@ -249,7 +266,9 @@ fun ProgramCell(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (!program.description.isNullOrBlank()) {
+            // Library cells: the date line matters more, and the synopsis is in the header anyway
+            // (compact rows only fit two lines; the third was clipped).
+            if (!program.description.isNullOrBlank() && program.subLabel == null) {
                 Text(
                     text = program.description!!,
                     style = LiveType.BodySynopsis.copy(color = subColor, fontSize = 13.sp),
@@ -261,13 +280,21 @@ fun ProgramCell(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
+                if (program.subLabel != null) {
+                    Text(
+                        text = program.subLabel,
+                        style = LiveType.TimeMono.copy(color = timeColor, fontSize = 13.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (program.subLabel == null) Text(
                     text = formatClock(program.startUtcMillis),
                     style = LiveType.TimeMono.copy(color = timeColor, fontSize = 13.sp),
                 )
                 val mins = ((program.endUtcMillis - program.startUtcMillis) / 60_000L)
                     .coerceAtLeast(0L)
-                if (mins > 0) {
+                if (mins > 0 && program.subLabel == null) {
                     Text(
                         text = "·  ${mins}min",
                         style = LiveType.TimeMono.copy(color = timeColor, fontSize = 13.sp),

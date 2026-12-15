@@ -392,11 +392,11 @@ private fun NowCard(channel: EnrichedChannel?, clockTickMillis: Long, nowNext: I
         ) {
             Text("NOW", style = LiveType.SectionTag.copy(color = (LocalFocusBorderColorOverride.current ?: LiveColors.Accent)))
             Text(
-                text = formatTimeWindow(now),
+                text = now?.subLabel ?: formatTimeWindow(now),
                 style = LiveType.TimeMono.copy(color = LiveColors.Fg),
             )
             Spacer(Modifier.weight(1f))
-            val remaining = remainingLabel(now)
+            val remaining = if (now?.subLabel != null) "" else remainingLabel(now)
             if (remaining.isNotBlank()) {
                 Text(
                     text = remaining,
@@ -418,7 +418,7 @@ private fun NowCard(channel: EnrichedChannel?, clockTickMillis: Long, nowNext: I
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val progress = progressOf(now?.takeIf { clockTickMillis >= 0L })
+        val progress = progressOf(now?.takeIf { clockTickMillis >= 0L && it.subLabel == null })
         if (progress != null) {
             LinearProgressIndicator(
                 progress = { progress },
@@ -441,7 +441,7 @@ private fun NextRow(nowNext: IptvNowNext?) {
     ) {
         Text("NEXT", style = LiveType.SectionTag.copy(color = LiveColors.FgMute))
         Text(
-            text = formatClock(next.startUtcMillis),
+            text = next.subLabel ?: formatClock(next.startUtcMillis),
             style = LiveType.TimeMono.copy(color = LiveColors.FgDim),
         )
         Text(

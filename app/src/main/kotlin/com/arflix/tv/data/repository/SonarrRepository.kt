@@ -50,6 +50,8 @@ data class ShowGuideEpisodeRef(
     val episode: Int,
     val title: String,
     val overview: String = "",
+    val airDate: String = "",    // ISO; when the episode first aired
+    val fileAdded: String = "",  // ISO; when its file was downloaded (now slot only)
 )
 
 data class ShowGuideNextEpisode(
@@ -306,6 +308,8 @@ class SonarrRepository @Inject constructor(
                             episode = it.optInt("episode"),
                             title = it.optString("title"),
                             overview = it.optString("overview"),
+                            airDate = it.optString("airDate"),
+                            fileAdded = it.optString("fileAdded"),
                         )
                     }
                     val nextObj = s.optJSONObject("next")

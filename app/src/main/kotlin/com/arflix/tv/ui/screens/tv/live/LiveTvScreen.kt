@@ -3225,6 +3225,36 @@ private fun episodeProgramTitle(showTitle: String, season: Int, episode: Int, su
     return if (suffix != null) "$base · $suffix" else "$base · $showTitle"
 }
 
+/**
+ * "today", "yesterday", "Mon" within the week, "Jun 5" this year, else "Jun 5, 2025". Shared by
+ * the Shows channels' "Aired … · Downloaded …" line (Joe, 2026-12-14: couldn't tell from the
+ * guide whether a "new" episode was a new release or an old one that just downloaded).
+ */
+internal fun friendlyDate(at: java.time.Instant): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val day = at.atZone(zone).toLocalDate()
+    val today = java.time.LocalDate.now(zone)
+    val diff = java.time.temporal.ChronoUnit.DAYS.between(day, today)
+    val pattern = when {
+        diff == 0L -> return "today"
+        diff == 1L -> return "yesterday"
+        diff == -1L -> return "tomorrow"
+        diff in 2..6 || diff in -6..-2 -> "EEE"
+        day.year == today.year -> "MMM d"
+        else -> "MMM d, yyyy"
+    }
+    return day.format(java.time.format.DateTimeFormatter.ofPattern(pattern))
+}
+
+private fun showDatesLabel(airDate: String, fileAdded: String = ""): String? {
+    val aired = airDate.takeIf { it.isNotBlank() }?.let(::parseShowAirDate)
+    val added = fileAdded.takeIf { it.isNotBlank() }?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    return listOfNotNull(
+        aired?.let { "Aired ${friendlyDate(it)}" },
+        added?.let { "Downloaded ${friendlyDate(it)}" },
+    ).joinToString(" · ").ifBlank { null }
+}
+
 private val ShowEpisodeTitleRegex = Regex("""^S(\d+)E(\d+)""")
 
 /**
@@ -3264,6 +3294,7 @@ fun com.arflix.tv.data.repository.ShowGuideEntry.toIptvNowNext(clockMillis: Long
             description = it.overview.ifBlank { overview }.ifBlank { null },
             startUtcMillis = clockMillis - hour,
             endUtcMillis = clockMillis + hour,
+            subLabel = showDatesLabel(it.airDate, it.fileAdded),
         )
     } ?: lastPlayed?.let {
         IptvProgram(
@@ -3271,6 +3302,7 @@ fun com.arflix.tv.data.repository.ShowGuideEntry.toIptvNowNext(clockMillis: Long
             description = it.overview.ifBlank { overview }.ifBlank { null },
             startUtcMillis = clockMillis - hour,
             endUtcMillis = clockMillis + hour,
+            subLabel = showDatesLabel(it.airDate),
         )
     }
     val nextProgram = next?.let { n ->
@@ -3284,12 +3316,10 @@ fun com.arflix.tv.data.repository.ShowGuideEntry.toIptvNowNext(clockMillis: Long
             // Not released yet is its own state, not "Not downloaded" (Joe, 2026-10-05): no air
             // date means Sonarr has it as TBA.
             val aired = parseShowAirDate(n.airDate)
-            val date = aired?.let {
-                java.time.format.DateTimeFormatter.ofPattern("M/d").withZone(java.time.ZoneId.systemDefault()).format(it)
-            }
             when {
                 aired == null -> "Not released yet"
-                aired.toEpochMilli() > clockMillis -> "Airs $date"
+                // The date itself is on the cell's subLabel line now.
+                aired.toEpochMilli() > clockMillis -> n.title.ifBlank { "Upcoming" }
                 else -> "Not downloaded"
             }
         }
@@ -3299,6 +3329,9 @@ fun com.arflix.tv.data.repository.ShowGuideEntry.toIptvNowNext(clockMillis: Long
             startUtcMillis = clockMillis + hour,
             endUtcMillis = clockMillis + 2 * hour,
             downloadProgress = n.downloadProgress?.takeIf { !n.downloaded }?.let { (it / 100f).coerceIn(0f, 1f) },
+            subLabel = parseShowAirDate(n.airDate)?.let {
+                if (it.toEpochMilli() > clockMillis) "Airs ${friendlyDate(it)}" else "Aired ${friendlyDate(it)}"
+            } ?: "Air date not announced",
         )
     }
     return IptvNowNext(now = nowProgram, next = nextProgram)
