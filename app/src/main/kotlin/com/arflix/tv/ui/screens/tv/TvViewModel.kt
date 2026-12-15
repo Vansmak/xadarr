@@ -911,6 +911,7 @@ class TvViewModel @Inject constructor(
                 )
                 maybeWarmStartupGuide()
                 startFullEpgWarmup()
+                refetchEpgIfGroupsUnhidden((hiddenGroups + newGroups + removedGroups).toSet())
 
                 val hasAnyIptvConfig = config.m3uUrl.isNotBlank() ||
                     config.stalkerPortalUrl.isNotBlank() ||
@@ -925,6 +926,32 @@ class TvViewModel @Inject constructor(
                     refresh(force = true, showLoading = false, forceEpg = false)
                 }
             }
+        }
+    }
+
+    private var lastOffGuideGroups: Set<String>? = null
+    private var unhideEpgJob: Job? = null
+
+    /**
+     * A server can send listings only for the groups the guide shows (Episeerr keeps Dispatcharr's
+     * "xadarr-guide" profile in step with hiddenGroups, so the TVs read a ~4 MB EPG instead of
+     * ~60 MB). A group coming back into the guide then has no listings in the EPG we hold, so
+     * fetch it again once the change has reached the server: the push leaves ~350 ms after the
+     * edit and the server updates the profile while saving it. Covers unhiding here, in
+     * Settings, or on another device (arrives by sync, server already updated).
+     */
+    private fun refetchEpgIfGroupsUnhidden(offGuide: Set<String>) {
+        val previous = lastOffGuideGroups
+        lastOffGuideGroups = offGuide
+        if (previous == null || (previous - offGuide).isEmpty()) return
+        unhideEpgJob?.cancel()
+        unhideEpgJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(3_000L)
+            // refresh() only re-reads the cache (allowNetworkEpgFetch = false); the backfill is
+            // the path that actually downloads the XMLTV. An older run may be mid-download of
+            // the pre-change file, so drop it.
+            completeEpgBackfillJob?.cancel()
+            startCompleteEpgBackfill(force = true)
         }
     }
 

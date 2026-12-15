@@ -1648,6 +1648,7 @@ class IptvRepository @Inject constructor(
             // groups without auto-hiding anything (preserves existing visible groups on upgrade).
             val removedGroups = observeRemovedGroups().first()
             val newGroups: List<String>
+            var autoHidNewGroups = false
             context.settingsDataStore.edit { prefs ->
                 val knownGroups = decodeKnownGroups(prefs).toMutableSet()
                 val existingNew = decodeNewGroups(prefs).toMutableSet()
@@ -1667,11 +1668,20 @@ class IptvRepository @Inject constructor(
                         knownGroups.addAll(unknownGroups)
                         prefs[newGroupsKey()] = gson.toJson(existingNew.toList())
                         prefs[knownGroupsKey()] = gson.toJson(knownGroups.toList())
+                        // Also record them as hidden: newGroups never leaves this device, and the
+                        // server keeps listings only for groups not in the synced hidden list (the
+                        // "xadarr-guide" EPG profile). The NEW badge still wins in the sidebar, and
+                        // showing the group clears both.
+                        prefs[hiddenGroupsKey()] = gson.toJson((decodeHiddenGroups(prefs) + unknownGroups).distinct())
+                        autoHidNewGroups = true
                     }
                 }
                 // Re-read after potential mutation
             }
             newGroups = observeNewGroups().first()
+            if (autoHidNewGroups) {
+                invalidationBus.markDirty(CloudSyncScope.IPTV, profileManager.getProfileIdSync(), "auto-hide new groups")
+            }
 
             IptvSnapshot(
                 channels = channels,
