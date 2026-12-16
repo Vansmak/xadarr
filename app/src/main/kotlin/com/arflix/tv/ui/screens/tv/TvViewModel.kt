@@ -670,6 +670,15 @@ class TvViewModel @Inject constructor(
 
     init {
         refreshShowsGuide()
+        // Sitting in the guide all evening kept the open-time order: Stick downloaded at 6:30
+        // and still sat below yesterday's Tires (Joe, 2026-12-15). Re-fetch every 10 min;
+        // Episeerr caches it, and an unchanged list is equal so the StateFlow doesn't re-emit.
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(10 * 60_000L)
+                refreshShowsGuide()
+            }
+        }
         // One-time: watched marks made while Trakt was the target, copied into Plex.
         viewModelScope.launch {
             if (runCatching { plexWatchedMigration.runOnce() }.getOrDefault(false)) refreshShowsGuide(forceRefresh = true)
