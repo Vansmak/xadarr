@@ -13,6 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -37,11 +38,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * "Swap at commercials" on the TV side (server: episeerr_custom/breakwatch.py). Its own file on
- * purpose: LiveTvScreen() must not grow (Shield VerifyError, 2026-10-03).
+ * "Tell me when this is back" on the TV side (server: episeerr_custom/breakwatch.py). Its own
+ * file on purpose: LiveTvScreen() must not grow (Shield VerifyError, 2026-10-03).
  *
- * The prompt appears when the show you left comes back, or when yours goes to commercial while
- * the other one is on. OK (fullscreen) switches; it fades after [PROMPT_MS] otherwise.
+ * Long-press a channel in the guide -> "Tell me when X is back", then surf anywhere. When X's
+ * show returns and you're elsewhere, a prompt appears; OK (fullscreen) tunes back. Going back to
+ * X (by OK or by hand) or ignoring the prompt for [PROMPT_MS] ends the watch.
  */
 @Stable
 class SwapPromptState {
@@ -83,11 +85,15 @@ fun CommercialSwapPrompt(
     val session by swap.session.collectAsStateWithLifecycle()
     val playing by rememberUpdatedState(playingChannelId)
 
-    // Tuning a channel outside the pair ends the swap (frees the extra connection).
-    LaunchedEffect(playingChannelId, session != null) {
-        val s = session ?: return@LaunchedEffect
+    // Back on the watched channel after being away (OK on the prompt, or by hand) = done.
+    var leftWatched by remember(session?.startedAt) { mutableStateOf(false) }
+    LaunchedEffect(playingChannelId, session?.startedAt) {
+        val s = session ?: run { leftWatched = false; return@LaunchedEffect }
         val id = playingChannelId ?: return@LaunchedEffect
-        if (!isLibraryChannelId(id) && !s.has(id)) {
+        if (isLibraryChannelId(id)) return@LaunchedEffect
+        if (!s.has(id)) leftWatched = true
+        else if (leftWatched) {
+            leftWatched = false
             swap.stop()
             state.prompt = null
         }
@@ -107,16 +113,12 @@ fun CommercialSwapPrompt(
     LaunchedEffect(Unit) {
         swap.transitions.collect { t ->
             val s = swap.session.value ?: return@collect
-            val here = playing
-            if (!s.has(here)) return@collect
-            val other = s.other(here) ?: return@collect
+            if (t.channelId != s.channel.id) return@collect
             when {
-                t.state == "show" && t.channelId == other.id ->
-                    state.prompt = SwapPromptState.Prompt(other.id, "${other.name} is back", "OK to switch")
-                t.state == "break" && t.channelId == here && other.state == "show" ->
-                    state.prompt = SwapPromptState.Prompt(other.id, "Commercial · ${other.name} is on", "OK to switch")
-                t.state == "break" && t.channelId == state.prompt?.targetId ->
-                    state.prompt = null   // the one we offered just went to commercial again
+                t.state == "show" && playing != s.channel.id ->
+                    state.prompt = SwapPromptState.Prompt(s.channel.id, "${s.channel.name} is back", "OK to return")
+                t.state == "break" && state.prompt?.targetId == s.channel.id ->
+                    state.prompt = null   // went straight back to commercial
             }
         }
     }
@@ -125,7 +127,10 @@ fun CommercialSwapPrompt(
     LaunchedEffect(p) {
         if (p != null) {
             delay(PROMPT_MS)
-            if (state.prompt == p) state.prompt = null
+            if (state.prompt == p) {
+                state.prompt = null
+                swap.stop()   // ignored: he stayed where he is
+            }
         }
     }
     if (p == null) return
@@ -148,34 +153,28 @@ fun CommercialSwapPrompt(
     }
 }
 
-/** Menu row for a long-pressed guide channel: start a pair with what's playing, or stop one. */
-fun commercialSwapLabel(swap: CommercialSwapRepository, menu: EnrichedChannel?, playing: EnrichedChannel?): String? {
+/** Menu row for a long-pressed guide channel: start watching it for its show to return, or stop. */
+fun commercialSwapLabel(swap: CommercialSwapRepository, menu: EnrichedChannel?): String? {
     val ch = menu ?: return null
     if (isLibraryChannelGroup(ch.source.group)) return null
-    val session = swap.session.value
-    if (session != null && session.has(ch.id)) return "Stop commercial swap"
-    val now = playing ?: return null
-    if (now.id == ch.id || isLibraryChannelGroup(now.source.group)) return null
-    return "Swap with ${now.name} at commercials"
+    if (swap.session.value?.has(ch.id) == true) return "Stop waiting for ${ch.name}"
+    return "Tell me when ${ch.name} is back"
 }
 
 fun commercialSwapToggle(
     swap: CommercialSwapRepository,
     scope: kotlinx.coroutines.CoroutineScope,
     menu: EnrichedChannel?,
-    playing: EnrichedChannel?,
     onMessage: (String) -> Unit,
 ) {
     val ch = menu ?: return
-    val session = swap.session.value
-    if (session != null && session.has(ch.id)) {
+    if (swap.session.value?.has(ch.id) == true) {
         swap.stop()
-        onMessage("Commercial swap off")
+        onMessage("Stopped waiting for ${ch.name}")
         return
     }
-    val now = playing ?: return
     scope.launch {
-        val err = swap.start(now.source, ch.source)
-        onMessage(err ?: "Watching ${now.name} and ${ch.name} for commercials")
+        val err = swap.start(ch.source)
+        onMessage(err ?: "I'll tell you when ${ch.name} is back")
     }
 }

@@ -31,22 +31,21 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * "Swap at commercials" (Joe, 2026-12-17: watching two shows, flipping at the breaks).
- * Episeerr watches both channels of the pair for the network's corner logo
- * (episeerr_custom/breakwatch.py) and this polls its state every 2s -- the poll is also the
- * heartbeat that keeps the server-side watchers alive, so stopping it frees the extra
- * provider connection within ~3 minutes even if [stop] never reaches the server.
+ * "Tell me when this is back" (Joe, 2026-12-18: a movie goes to commercial, he surfs or checks the
+ * news and wants to know when it's back). Episeerr watches the one channel for the network's
+ * corner logo (episeerr_custom/breakwatch.py) and this polls its state every 2s -- the poll is
+ * also the heartbeat that keeps the server-side watcher alive, so stopping it frees the provider
+ * connection within ~3 minutes even if [stop] never reaches the server.
  */
 @Singleton
 class CommercialSwapRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     data class SwapChannel(val id: String, val name: String, val state: String = "unknown")
-    data class SwapSession(val channels: List<SwapChannel>, val startedAt: Long) {
-        fun other(id: String?): SwapChannel? = channels.firstOrNull { it.id != id }?.takeIf { channels.any { c -> c.id == id } }
-        fun has(id: String?): Boolean = channels.any { it.id == id }
+    data class SwapSession(val channel: SwapChannel, val startedAt: Long) {
+        fun has(id: String?): Boolean = channel.id == id
     }
-    /** A paired channel's show came back ("show") or went to commercial ("break"). */
+    /** The watched channel's show came back ("show") or went to commercial ("break"). */
     data class Transition(val channelId: String, val name: String, val state: String)
 
     private val tag = "CommercialSwap"
@@ -64,13 +63,13 @@ class CommercialSwapRepository @Inject constructor(
     private suspend fun base(): String =
         context.settingsDataStore.data.first()[SYNC_SERVER_URL_KEY]?.trimEnd('/').orEmpty()
 
-    /** Starts watching [a] and [b]; returns an error line for the guide, or null on success. */
-    suspend fun start(a: IptvChannel, b: IptvChannel): String? = withContext(Dispatchers.IO) {
+    /** Starts watching [ch] (replacing any earlier one); returns an error line, or null on success. */
+    suspend fun start(ch: IptvChannel): String? = withContext(Dispatchers.IO) {
         val base = base().ifBlank { return@withContext "No sync server set" }
         val body = JSONObject()
             .put("device", deviceId)
             .put("channels", JSONArray().apply {
-                listOf(a, b).forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("url", it.streamUrl)) }
+                put(JSONObject().put("id", ch.id).put("name", ch.name).put("url", ch.streamUrl))
             })
         val ok = runCatching {
             val req = Request.Builder()
@@ -79,8 +78,8 @@ class CommercialSwapRepository @Inject constructor(
                 .build()
             OkHttpProvider.client.newCall(req).execute().use { it.isSuccessful }
         }.getOrElse { Log.d(tag, "start failed: ${it.message}"); false }
-        if (!ok) return@withContext "Couldn't start: these channels aren't from Dispatcharr"
-        _session.value = SwapSession(listOf(SwapChannel(a.id, a.name), SwapChannel(b.id, b.name)), System.currentTimeMillis())
+        if (!ok) return@withContext "Couldn't start: this channel isn't from Dispatcharr"
+        _session.value = SwapSession(SwapChannel(ch.id, ch.name), System.currentTimeMillis())
         startPolling()
         null
     }
@@ -125,17 +124,15 @@ class CommercialSwapRepository @Inject constructor(
                     o.optString("id") to o.optString("state", "unknown")
                 }
                 val ageMs = System.currentTimeMillis() - current.startedAt
-                val updated = current.channels.map { ch ->
-                    val new = states[ch.id] ?: ch.state
-                    // break->show is the "it's back" moment; unknown->show only counts once the
-                    // session has run a while (the logo was learned during the break, not at
-                    // start, when the show was simply already on).
-                    val back = new == "show" && (ch.state == "break" || (ch.state == "unknown" && ageMs > 30_000))
-                    val toBreak = new == "break" && ch.state == "show"
-                    if (back || toBreak) _transitions.tryEmit(Transition(ch.id, ch.name, new))
-                    ch.copy(state = new)
-                }
-                if (_session.value != null) _session.value = current.copy(channels = updated)
+                val ch = current.channel
+                val new = states[ch.id] ?: ch.state
+                // break->show is the "it's back" moment; unknown->show only counts once the
+                // session has run a while (the logo was learned during the break, not at
+                // start, when the show was simply already on).
+                val back = new == "show" && (ch.state == "break" || (ch.state == "unknown" && ageMs > 30_000))
+                val toBreak = new == "break" && ch.state == "show"
+                if (back || toBreak) _transitions.tryEmit(Transition(ch.id, ch.name, new))
+                if (_session.value?.startedAt == current.startedAt) _session.value = current.copy(channel = ch.copy(state = new))
             }
         }
     }

@@ -34,7 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -640,7 +640,7 @@ fun ChannelContextMenu(
     onDismiss: () -> Unit,
     // Guide: hide this channel from its group (Settings → Channels brings it back). Null = no row.
     onHideChannel: (() -> Unit)? = null,
-    // Guide: "Swap with <playing> at commercials" / "Stop commercial swap". Null = no row.
+    // Guide: "Tell me when <channel> is back" / "Stop waiting for <channel>". Null = no row.
     swapLabel: String? = null,
     onSwap: (() -> Unit)? = null,
 ) {
@@ -745,7 +745,7 @@ fun ChannelContextMenu(
                 if (onSwap != null && swapLabel != null) {
                     Spacer(modifier = Modifier.height(4.dp))
                     ContextMenuItem(
-                        icon = Icons.Default.SwapHoriz,
+                        icon = Icons.Default.NotificationsActive,
                         label = swapLabel,
                         isFocused = focusedIndex == swapIndex,
                         onClick = { onSwap(); onDismiss() }

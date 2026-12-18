@@ -750,7 +750,7 @@ fun LiveTvScreen(
     // Short confirmation drawn inside the guide. Android Toasts don't render on Joe's
     // Shield/onn boxes (see project_remote_mode memory), so they'd be invisible there.
     var guideMessage by remember { mutableStateOf<String?>(null) }
-    val swapPrompt = remember { SwapPromptState() }   // swap at commercials -- CommercialSwapPrompt.kt
+    val swapPrompt = remember { SwapPromptState() }   // "tell me when this is back" -- CommercialSwapPrompt.kt
 
     // TV with the music still on (Joe, 2026-10-04: "have a TV on while still playing music").
     // Music on this TV's own Sonos + a TV channel with sound = the soundbar flips to its TV input
@@ -2184,8 +2184,8 @@ fun LiveTvScreen(
             onHideChannel = menuChannel?.takeIf { selectedCategoryId != "fav" && selectedCategoryId != "recent" }?.let { ch ->
                 { viewModel.hideChannel(ch.id); guideMessage = "${ch.name} hidden · Settings → Live TV → Channels brings it back" }
             },
-            swapLabel = commercialSwapLabel(viewModel.commercialSwap, menuChannel, enrichedState.value.index.byId[playingChannelId]),
-            onSwap = { commercialSwapToggle(viewModel.commercialSwap, fsScope, menuChannel, enrichedState.value.index.byId[playingChannelId]) { guideMessage = it } },
+            swapLabel = commercialSwapLabel(viewModel.commercialSwap, menuChannel),
+            onSwap = { commercialSwapToggle(viewModel.commercialSwap, fsScope, menuChannel) { guideMessage = it } },
             onDismiss = {
                 // The popup steals real focus to receive D-pad input; nothing
                 // hands it back when it closes, which left the guide with no
