@@ -750,6 +750,7 @@ fun LiveTvScreen(
     // Short confirmation drawn inside the guide. Android Toasts don't render on Joe's
     // Shield/onn boxes (see project_remote_mode memory), so they'd be invisible there.
     var guideMessage by remember { mutableStateOf<String?>(null) }
+    val swapPrompt = remember { SwapPromptState() }   // swap at commercials -- CommercialSwapPrompt.kt
 
     // TV with the music still on (Joe, 2026-10-04: "have a TV on while still playing music").
     // Music on this TV's own Sonos + a TV channel with sound = the soundbar flips to its TV input
@@ -1450,6 +1451,7 @@ fun LiveTvScreen(
                     Modifier.onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown) userPressedKey = true
                         if (guideSaver.consume(event.type == KeyEventType.KeyDown)) return@onPreviewKeyEvent true
+                        if (swapPrompt.handleKey(event, isFullScreen) { id -> notePreviousChannel(); playingChannelId = id; focusedChannelId = id; playingCatchupProgram = null; hudPokeSignal++ }) return@onPreviewKeyEvent true
                         // Music on this room's Sonos: volume keys drive it (logic in the VM, kept out of here -- see RoomVolumeToast).
                         if (viewModel.roomVolumeKey(event.key, event.type == KeyEventType.KeyDown)) return@onPreviewKeyEvent true
                         // Number buttons (remotes/phone remote apps that have them): TiVo-style
@@ -2182,6 +2184,8 @@ fun LiveTvScreen(
             onHideChannel = menuChannel?.takeIf { selectedCategoryId != "fav" && selectedCategoryId != "recent" }?.let { ch ->
                 { viewModel.hideChannel(ch.id); guideMessage = "${ch.name} hidden · Settings → Live TV → Channels brings it back" }
             },
+            swapLabel = commercialSwapLabel(viewModel.commercialSwap, menuChannel, enrichedState.value.index.byId[playingChannelId]),
+            onSwap = { commercialSwapToggle(viewModel.commercialSwap, fsScope, menuChannel, enrichedState.value.index.byId[playingChannelId]) { guideMessage = it } },
             onDismiss = {
                 // The popup steals real focus to receive D-pad input; nothing
                 // hands it back when it closes, which left the guide with no
@@ -2617,6 +2621,7 @@ fun LiveTvScreen(
         }
 
         RoomVolumeToast(viewModel)
+        CommercialSwapPrompt(viewModel.commercialSwap, playingChannelId, swapPrompt)
         guideMessage?.let { msg ->
             Box(
                 modifier = Modifier.fillMaxSize().zIndex(300f).padding(bottom = 48.dp),

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -639,11 +640,15 @@ fun ChannelContextMenu(
     onDismiss: () -> Unit,
     // Guide: hide this channel from its group (Settings → Channels brings it back). Null = no row.
     onHideChannel: (() -> Unit)? = null,
+    // Guide: "Swap with <playing> at commercials" / "Stop commercial swap". Null = no row.
+    swapLabel: String? = null,
+    onSwap: (() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
-    // 0 = favorite toggle, then Hide channel when offered, then Close
+    // 0 = favorite toggle, then Hide channel / Swap when offered, then Close
     val hideIndex = if (onHideChannel != null) 1 else -1
-    val closeIndex = if (onHideChannel != null) 2 else 1
+    val swapIndex = if (onSwap != null && swapLabel != null) maxOf(hideIndex, 0) + 1 else -1
+    val closeIndex = maxOf(hideIndex, swapIndex, 0) + 1
     var focusedIndex by remember { mutableIntStateOf(0) }
     val cardBg = XadarrTheme.colors.backgroundCard
     val borderColor = XadarrTheme.colors.borderLight
@@ -692,6 +697,7 @@ fun ChannelContextMenu(
                                 if (event.nativeKeyEvent.repeatCount == 0) {
                                     if (focusedIndex == 0) onToggleFavorite()
                                     if (focusedIndex == hideIndex) onHideChannel?.invoke()
+                                    if (focusedIndex == swapIndex) onSwap?.invoke()
                                     onDismiss()
                                 }
                                 true
@@ -734,6 +740,15 @@ fun ChannelContextMenu(
                         label = "Hide channel",
                         isFocused = focusedIndex == hideIndex,
                         onClick = { onHideChannel(); onDismiss() }
+                    )
+                }
+                if (onSwap != null && swapLabel != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    ContextMenuItem(
+                        icon = Icons.Default.SwapHoriz,
+                        label = swapLabel,
+                        isFocused = focusedIndex == swapIndex,
+                        onClick = { onSwap(); onDismiss() }
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))

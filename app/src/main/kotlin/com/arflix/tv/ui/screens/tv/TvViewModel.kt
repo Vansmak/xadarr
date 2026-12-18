@@ -96,6 +96,7 @@ class TvViewModel @Inject constructor(
     private val radarrRepository: com.arflix.tv.data.repository.RadarrRepository,
     private val musicAssistantRepository: com.arflix.tv.music.MusicAssistantRepository,
     private val homeServerRepository: com.arflix.tv.data.repository.HomeServerRepository,
+    val commercialSwap: com.arflix.tv.data.repository.CommercialSwapRepository,
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val plexWatchedMigration: com.arflix.tv.data.repository.PlexWatchedMigration,
     private val invalidationBus: com.arflix.tv.data.repository.CloudSyncInvalidationBus,
