@@ -48,7 +48,8 @@ import kotlinx.coroutines.launch
  */
 @Stable
 class SwapPromptState {
-    data class Prompt(val targetId: String, val title: String, val hint: String)
+    /** [actionable] false = information only; OK isn't taken from the screen. */
+    data class Prompt(val targetId: String, val title: String, val hint: String, val actionable: Boolean = true)
 
     var prompt by mutableStateOf<Prompt?>(null)
     internal var swallowOkUp = false
@@ -64,7 +65,7 @@ class SwapPromptState {
             swallowOkUp = false
             return true
         }
-        val p = prompt ?: return false
+        val p = prompt?.takeIf { it.actionable } ?: return false
         if (!fullscreen || event.type != KeyEventType.KeyDown) return false
         if (event.nativeKeyEvent.repeatCount == 0) {
             prompt = null
@@ -113,6 +114,11 @@ fun CommercialSwapPrompt(
 
     LaunchedEffect(Unit) {
         swap.transitions.collect { t ->
+            if (t.state == "nologo") {   // session already stopped by the repository
+                state.prompt = SwapPromptState.Prompt(t.channelId, "Can't detect commercials on ${t.name}",
+                    "Stopped watching", actionable = false)
+                return@collect
+            }
             val s = swap.session.value ?: return@collect
             if (t.channelId != s.channel.id) return@collect
             when {
@@ -127,7 +133,7 @@ fun CommercialSwapPrompt(
     val p = state.prompt
     LaunchedEffect(p) {
         if (p != null) {
-            delay(PROMPT_MS)
+            delay(if (p.actionable) PROMPT_MS else 10_000L)
             if (state.prompt == p) {
                 state.prompt = null
                 swap.stop()   // ignored: he stayed where he is

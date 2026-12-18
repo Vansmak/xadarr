@@ -45,7 +45,8 @@ class CommercialSwapRepository @Inject constructor(
     data class SwapSession(val channel: SwapChannel, val startedAt: Long) {
         fun has(id: String?): Boolean = channel.id == id
     }
-    /** The watched channel's show came back ("show") or went to commercial ("break"). */
+    /** The watched channel's show came back ("show"), went to commercial ("break"), or the
+     *  server gave up finding its logo ("nologo" -- the watch has already been stopped). */
     data class Transition(val channelId: String, val name: String, val state: String)
 
     private val tag = "CommercialSwap"
@@ -122,6 +123,14 @@ class CommercialSwapRepository @Inject constructor(
                 val states = (0 until arr.length()).associate { i ->
                     val o = arr.getJSONObject(i)
                     o.optString("id") to o.optString("state", "unknown")
+                }
+                val noLogo = (0 until arr.length()).any { i ->
+                    arr.getJSONObject(i).let { it.optString("id") == current.channel.id && it.optBoolean("noLogo") }
+                }
+                if (noLogo) {
+                    _transitions.tryEmit(Transition(current.channel.id, current.channel.name, "nologo"))
+                    stop()   // frees the provider connection; nothing more it can do
+                    return@launch
                 }
                 val ageMs = System.currentTimeMillis() - current.startedAt
                 val ch = current.channel
