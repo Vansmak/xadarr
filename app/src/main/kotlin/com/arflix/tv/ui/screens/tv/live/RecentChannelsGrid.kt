@@ -19,6 +19,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.Icon
+import com.arflix.tv.data.repository.CommercialSwapRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +57,10 @@ private const val MAX_TILES = 12
  * Recent channels as a grid, opened by holding OK in fullscreen (Joe, 2026-12-10: replaces the
  * number pad there). Most recent first, the channel playing now left out. D-pad moves, OK tunes,
  * Back closes. The last tile opens the number pad, so remotes without number buttons keep it.
+ *
+ * Hold OK on a tile (2026-12-18): tune there AND watch the channel being left for its show to come
+ * back from commercial -- same meaning as holding Right. The watched channel's tile wears a bell
+ * with Commercial/Back; holding that tile stops the watch. The grid opens on it once it's back.
  */
 @Composable
 fun RecentChannelsGrid(
@@ -56,10 +69,33 @@ fun RecentChannelsGrid(
     onTune: (EnrichedChannel) -> Unit,
     onOpenKeypad: () -> Unit,
     onDismiss: () -> Unit,
+    swap: CommercialSwapRepository,
+    playing: EnrichedChannel?,
+    onMessage: (String) -> Unit,
 ) {
+    val watch by swap.session.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val shown = channels.take(MAX_TILES)
     val count = shown.size + 1 // + the "Enter number" tile
-    var focused by remember { mutableIntStateOf(0) }
+    var focused by remember {
+        val w = swap.session.value?.channel
+        mutableIntStateOf(if (w?.state == "show") shown.indexOfFirst { it.id == w.id }.coerceAtLeast(0) else 0)
+    }
+    // OK: tap tunes on release, hold acts at 520ms. "armed" ignores the press that opened the grid.
+    var okArmed by remember { mutableStateOf(false) }
+    var okHeld by remember { mutableStateOf(false) }
+    var okJob by remember { mutableStateOf<Job?>(null) }
+    fun hold(i: Int) {
+        val ch = shown.getOrNull(i) ?: return onOpenKeypad()
+        if (swap.session.value?.has(ch.id) == true) {
+            swap.stop()
+            onMessage("Stopped waiting for ${ch.name}")
+            onDismiss()
+        } else {
+            commercialWatchLeaving(swap, scope, playing, onMessage)
+            onTune(ch)
+        }
+    }
     val focus = remember { FocusRequester() }
     BackHandler { onDismiss() }
     LaunchedEffect(Unit) {
@@ -79,6 +115,14 @@ fun RecentChannelsGrid(
                 .focusRequester(focus)
                 .focusable()
                 .onPreviewKeyEvent { ev ->
+                    val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
+                    if (isOk && ev.type == KeyEventType.KeyUp) {
+                        okJob?.cancel()
+                        if (okArmed && !okHeld) { if (focused < shown.size) onTune(shown[focused]) else onOpenKeypad() }
+                        okArmed = false
+                        okHeld = false
+                        return@onPreviewKeyEvent true
+                    }
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent ev.key != Key.Back
                     when (ev.key) {
                         Key.DirectionLeft -> { if (focused % COLS > 0) focused--; true }
@@ -86,9 +130,13 @@ fun RecentChannelsGrid(
                         Key.DirectionUp -> { if (focused >= COLS) focused -= COLS; true }
                         Key.DirectionDown -> { focused = (focused + COLS).coerceAtMost(count - 1); true }
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            // The grid opens while OK is still held; ignore that hold's repeats.
+                            // The grid opens while OK is still held; that hold's repeats never arm.
                             if (ev.nativeKeyEvent.repeatCount == 0) {
-                                if (focused < shown.size) onTune(shown[focused]) else onOpenKeypad()
+                                okArmed = true
+                                okHeld = false
+                                okJob?.cancel()
+                                val at = focused
+                                okJob = scope.launch { delay(520L); okHeld = true; hold(at) }
                             }
                             true
                         }
@@ -120,7 +168,8 @@ fun RecentChannelsGrid(
                             val ch = shown.getOrNull(i)
                             Tile(isFocused) {
                                 if (ch != null) {
-                                    ChannelTile(ch, nowNext[ch.id], now, isFocused)
+                                    ChannelTile(ch, nowNext[ch.id], now, isFocused,
+                                        watchState = watch?.channel?.takeIf { it.id == ch.id }?.state)
                                 } else {
                                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                                         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -153,7 +202,7 @@ private fun Tile(focused: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ChannelTile(ch: EnrichedChannel, nn: IptvNowNext?, now: Long, focused: Boolean) {
+private fun ChannelTile(ch: EnrichedChannel, nn: IptvNowNext?, now: Long, focused: Boolean, watchState: String? = null) {
     val ink = if (focused) LiveColors.FocusInk else LiveColors.Fg
     val inkDim = if (focused) LiveColors.FocusInkDim else LiveColors.FgDim
     val program = nn?.now?.takeIf { it.isLive(now) }
@@ -164,6 +213,17 @@ private fun ChannelTile(ch: EnrichedChannel, nn: IptvNowNext?, now: Long, focuse
             Column(Modifier.weight(1f)) {
                 Text(ch.name, style = LiveType.ChannelName.copy(color = ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("CH ${ch.numberLabel}", style = LiveType.NumberMono.copy(color = inkDim), maxLines = 1)
+            }
+            if (watchState != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.NotificationsActive, contentDescription = null,
+                        tint = if (watchState == "show") LiveColors.Accent else inkDim, modifier = Modifier.size(20.dp))
+                    Text(
+                        when (watchState) { "show" -> "Back"; "break" -> "Commercial"; else -> "Watching" },
+                        style = LiveType.NumberMono.copy(color = if (watchState == "show") LiveColors.Accent else inkDim, fontSize = 11.sp),
+                        maxLines = 1,
+                    )
+                }
             }
         }
         Spacer(Modifier.weight(1f))

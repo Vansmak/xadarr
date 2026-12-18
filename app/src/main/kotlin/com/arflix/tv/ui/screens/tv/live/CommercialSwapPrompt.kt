@@ -34,6 +34,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import com.arflix.tv.data.repository.CommercialSwapRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -173,6 +174,51 @@ fun commercialSwapToggle(
         onMessage("Stopped waiting for ${ch.name}")
         return
     }
+    scope.launch {
+        val err = swap.start(ch.source)
+        onMessage(err ?: "I'll tell you when ${ch.name} is back")
+    }
+}
+
+/**
+ * Fullscreen Right (Joe, 2026-12-18): tap = previous channel, as always; hold = previous channel
+ * AND tell me when the one I'm leaving is back from commercial. Fires once per press either way
+ * (holding used to auto-repeat and ping-pong between the two channels).
+ */
+class RightHoldKey {
+    private var job: Job? = null
+    private var down = false
+    private var held = false
+
+    fun handle(event: KeyEvent, scope: kotlinx.coroutines.CoroutineScope, onTap: () -> Unit, onHold: () -> Unit): Boolean {
+        when (event.type) {
+            KeyEventType.KeyDown -> if (event.nativeKeyEvent.repeatCount == 0) {
+                down = true
+                held = false
+                job?.cancel()
+                job = scope.launch { delay(520L); held = true; onHold() }
+            }
+            KeyEventType.KeyUp -> {
+                job?.cancel()
+                job = null
+                if (down && !held) onTap()   // a lone KeyUp (press began elsewhere) does nothing
+                down = false
+                held = false
+            }
+        }
+        return true
+    }
+}
+
+/** Hold-Right half: start watching [playing] (the channel being left); the caller then flips. */
+fun commercialWatchLeaving(
+    swap: CommercialSwapRepository,
+    scope: kotlinx.coroutines.CoroutineScope,
+    playing: EnrichedChannel?,
+    onMessage: (String) -> Unit,
+) {
+    val ch = playing ?: return
+    if (isLibraryChannelGroup(ch.source.group)) return
     scope.launch {
         val err = swap.start(ch.source)
         onMessage(err ?: "I'll tell you when ${ch.name} is back")

@@ -751,6 +751,7 @@ fun LiveTvScreen(
     // Shield/onn boxes (see project_remote_mode memory), so they'd be invisible there.
     var guideMessage by remember { mutableStateOf<String?>(null) }
     val swapPrompt = remember { SwapPromptState() }   // "tell me when this is back" -- CommercialSwapPrompt.kt
+    val rightHold = remember { RightHoldKey() }        // fullscreen Right: tap = previous, hold = previous + tell me when back
 
     // TV with the music still on (Joe, 2026-10-04: "have a TV on while still playing music").
     // Music on this TV's own Sonos + a TV channel with sound = the soundbar flips to its TV input
@@ -1885,6 +1886,10 @@ fun LiveTvScreen(
                                 else -> false
                             }
                         }
+                        if (ev.key == Key.DirectionRight) return@onPreviewKeyEvent rightHold.handle(ev, fsScope, { returnToPreviousChannel() }) {
+                            commercialWatchLeaving(viewModel.commercialSwap, fsScope, enrichedState.value.index.byId[playingChannelId]) { guideMessage = it }
+                            returnToPreviousChannel()
+                        }
                         if (ev.key == Key.DirectionCenter || ev.key == Key.Enter) {
                             // Short press: poke the HUD. Hold: recent channels grid (its last tile
                             // opens the number pad for remotes with no number buttons).
@@ -1909,7 +1914,6 @@ fun LiveTvScreen(
                         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (ev.key) {
                             Key.Back, Key.Escape -> { exitFullScreenPlayback(); true }
-                            Key.DirectionRight -> { returnToPreviousChannel(); true }
                             // Matches TiviMate's cascade: Left/Back from fullscreen both drop to
                             // the windowed grid first (not straight to the sidebar) — a second
                             // Left from the channel list opens the sidebar (onMoveLeftFromChannels
@@ -1959,8 +1963,10 @@ fun LiveTvScreen(
             }
         }
 
-        LaunchedEffect(isFullScreen) {
-            if (isFullScreen) {
+        // Keyed on showFsBox too: the box only exists once fsProgress > 0, so asking on the
+        // isFullScreen flip alone failed silently and the first key just landed focus (Joe: first Right does nothing).
+        LaunchedEffect(isFullScreen, showFsBox) {
+            if (isFullScreen && showFsBox) {
                 runCatching { fsFocus.requestFocus() }
             }
         }
@@ -2591,6 +2597,9 @@ fun LiveTvScreen(
                     recentsGridOpen = false
                     if (isFullScreen) runCatching { fsFocus.requestFocus() } else focusChannelList()
                 },
+                swap = viewModel.commercialSwap,
+                playing = byId[playingChannelId],
+                onMessage = { guideMessage = it },
             )
         }
         // Guide left alone: music screensaver or back to fullscreen video (GuideScreensaver.kt).
