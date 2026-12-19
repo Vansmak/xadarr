@@ -751,7 +751,8 @@ fun LiveTvScreen(
     // Shield/onn boxes (see project_remote_mode memory), so they'd be invisible there.
     var guideMessage by remember { mutableStateOf<String?>(null) }
     val swapPrompt = remember { SwapPromptState() }   // "tell me when this is back" -- CommercialSwapPrompt.kt
-    val rightHold = remember { RightHoldKey() }        // fullscreen Right: tap = previous, hold = previous + tell me when back
+    val rightHold = remember { RightHoldKey() }        // fullscreen Right: tap = previous, hold = previous + PiP of the one left
+    val pip = remember { ChannelPipState() }           // ChannelPip.kt
 
     // TV with the music still on (Joe, 2026-10-04: "have a TV on while still playing music").
     // Music on this TV's own Sonos + a TV channel with sound = the soundbar flips to its TV input
@@ -1886,10 +1887,9 @@ fun LiveTvScreen(
                                 else -> false
                             }
                         }
-                        if (ev.key == Key.DirectionRight) return@onPreviewKeyEvent rightHold.handle(ev, fsScope, { returnToPreviousChannel() }) {
-                            commercialWatchLeaving(viewModel.commercialSwap, fsScope, enrichedState.value.index.byId[playingChannelId]) { guideMessage = it }
-                            returnToPreviousChannel()
-                        }
+                        if (ev.key == Key.DirectionRight) return@onPreviewKeyEvent rightHold.handle(ev, fsScope, {
+                            pipTapRight(pip, playingChannelId, { id -> notePreviousChannel(); playingChannelId = id; focusedChannelId = id; playingCatchupProgram = null; hudPokeSignal++ }) { returnToPreviousChannel() }
+                        }) { pipLeaving(pip, playingChannelId) { returnToPreviousChannel() } }
                         if (ev.key == Key.DirectionCenter || ev.key == Key.Enter) {
                             // Short press: poke the HUD. Hold: recent channels grid (its last tile
                             // opens the number pad for remotes with no number buttons).
@@ -1913,7 +1913,7 @@ fun LiveTvScreen(
                         }
                         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (ev.key) {
-                            Key.Back, Key.Escape -> { exitFullScreenPlayback(); true }
+                            Key.Back, Key.Escape -> { if (pip.channelId != null) pip.channelId = null else exitFullScreenPlayback(); true }
                             // Matches TiviMate's cascade: Left/Back from fullscreen both drop to
                             // the windowed grid first (not straight to the sidebar) — a second
                             // Left from the channel list opens the sidebar (onMoveLeftFromChannels
@@ -2600,6 +2600,7 @@ fun LiveTvScreen(
                 swap = viewModel.commercialSwap,
                 playing = byId[playingChannelId],
                 onMessage = { guideMessage = it },
+                pip = pip,
             )
         }
         // Guide left alone: music screensaver or back to fullscreen video (GuideScreensaver.kt).
@@ -2631,6 +2632,7 @@ fun LiveTvScreen(
 
         RoomVolumeToast(viewModel)
         CommercialSwapPrompt(viewModel.commercialSwap, playingChannelId, swapPrompt)
+        ChannelPip(pip, pip.channelId?.let { enrichedState.value.index.byId[it] }, playingChannelId, visible = isFullScreen && !recentsGridOpen)
         guideMessage?.let { msg ->
             Box(
                 modifier = Modifier.fillMaxSize().zIndex(300f).padding(bottom = 48.dp),

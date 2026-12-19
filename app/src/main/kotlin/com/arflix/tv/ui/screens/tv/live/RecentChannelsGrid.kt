@@ -58,9 +58,9 @@ private const val MAX_TILES = 12
  * number pad there). Most recent first, the channel playing now left out. D-pad moves, OK tunes,
  * Back closes. The last tile opens the number pad, so remotes without number buttons keep it.
  *
- * Hold OK on a tile (2026-12-18): tune there AND watch the channel being left for its show to come
- * back from commercial -- same meaning as holding Right. The watched channel's tile wears a bell
- * with Commercial/Back; holding that tile stops the watch. The grid opens on it once it's back.
+ * Hold OK on a tile (2026-12-18): tune there AND show the channel being left in a PiP -- same
+ * meaning as holding Right. (The bell/Commercial/Back tile states belong to the commercial watch,
+ * which is switched off; they stay inert unless it's turned back on.)
  */
 @Composable
 fun RecentChannelsGrid(
@@ -72,6 +72,7 @@ fun RecentChannelsGrid(
     swap: CommercialSwapRepository,
     playing: EnrichedChannel?,
     onMessage: (String) -> Unit,
+    pip: ChannelPipState,
 ) {
     val watch by swap.session.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -92,8 +93,8 @@ fun RecentChannelsGrid(
             onMessage("Stopped waiting for ${ch.name}")
             onDismiss()
         } else {
-            commercialWatchLeaving(swap, scope, playing, onMessage)
             onTune(ch)
+            pip.channelId = playing?.id   // keep an eye on the one being left (ChannelPip.kt)
         }
     }
     val focus = remember { FocusRequester() }

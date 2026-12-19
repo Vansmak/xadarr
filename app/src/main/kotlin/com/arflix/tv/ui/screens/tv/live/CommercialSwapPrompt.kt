@@ -168,7 +168,11 @@ fun CommercialSwapPrompt(
 }
 
 /** Menu row for a long-pressed guide channel: start watching it for its show to return, or stop. */
+/** Off since 2026-12-18 (Joe chose the PiP, ChannelPip.kt); kept in case he wants detection back. */
+const val COMMERCIAL_WATCH_ON = false
+
 fun commercialSwapLabel(swap: CommercialSwapRepository, menu: EnrichedChannel?): String? {
+    if (!COMMERCIAL_WATCH_ON && swap.session.value == null) return null
     val ch = menu ?: return null
     if (isLibraryChannelGroup(ch.source.group)) return null
     if (swap.session.value?.has(ch.id) == true) return "Stop waiting for ${ch.name}"
