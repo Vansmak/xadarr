@@ -1887,9 +1887,7 @@ fun LiveTvScreen(
                                 else -> false
                             }
                         }
-                        if (ev.key == Key.DirectionRight) return@onPreviewKeyEvent rightHold.handle(ev, fsScope, {
-                            pipTapRight(pip, playingChannelId, { id -> notePreviousChannel(); playingChannelId = id; focusedChannelId = id; playingCatchupProgram = null; hudPokeSignal++ }) { returnToPreviousChannel() }
-                        }) { pipLeaving(pip, playingChannelId) { returnToPreviousChannel() } }
+                        if (ev.key == Key.DirectionRight) return@onPreviewKeyEvent rightHold.handle(ev, fsScope, { returnToPreviousChannel() }) { pipLeaving(pip, playingChannelId) { returnToPreviousChannel() } }
                         if (ev.key == Key.DirectionCenter || ev.key == Key.Enter) {
                             // Short press: poke the HUD. Hold: recent channels grid (its last tile
                             // opens the number pad for remotes with no number buttons).

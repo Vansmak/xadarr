@@ -44,8 +44,9 @@ import com.arflix.tv.network.OkHttpProvider
  * when a channel is marked ... I see with my own eyes"). Replaces logo detection as the default;
  * CommercialSwapPrompt / Episeerr breakwatch stay in the code, switched off.
  *
- * Fullscreen: hold Right = previous channel + PiP of the one you left. Tap Right with a PiP up
- * swaps the two. Back closes it. Recents grid: hold a tile = tune there + PiP of the one you left.
+ * Fullscreen: hold Right = previous channel + PiP of the one you left. Tap Right stays the plain
+ * previous channel (Joe: "act just like it would have"); landing on the PiP's channel closes it.
+ * Back closes it. Recents grid: hold a tile = tune there + PiP of the one you left.
  * The PiP holds a fixed channel, so surfing Up/Down doesn't change it; tuning that channel by hand
  * closes it. Muted; its own player, so it costs one provider connection while it's up.
  */
@@ -59,13 +60,6 @@ fun pipLeaving(pip: ChannelPipState, playing: String?, tunePrevious: () -> Unit)
     if (playing == null || isLibraryChannelId(playing)) return tunePrevious()
     tunePrevious()
     pip.channelId = playing
-}
-
-/** Tap Right: with a PiP up, swap it with what's playing; otherwise the usual previous channel. */
-fun pipTapRight(pip: ChannelPipState, playing: String?, tune: (String) -> Unit, tunePrevious: () -> Unit) {
-    val target = pip.channelId ?: return tunePrevious()
-    pip.channelId = playing?.takeIf { !isLibraryChannelId(it) }
-    tune(target)
 }
 
 @OptIn(UnstableApi::class)
@@ -118,7 +112,7 @@ fun ChannelPip(pip: ChannelPipState, channel: EnrichedChannel?, playingChannelId
     if (!visible) return   // guide open: keep the stream going, just don't draw it
     Box(Modifier.fillMaxSize().zIndex(290f).padding(top = 28.dp, end = 28.dp), contentAlignment = Alignment.TopEnd) {
         Box(
-            Modifier.width(264.dp).aspectRatio(16f / 9f)
+            Modifier.width(200.dp).aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(10.dp))
                 .border(2.dp, LiveColors.Accent, RoundedCornerShape(10.dp))
                 .background(Color.Black),
