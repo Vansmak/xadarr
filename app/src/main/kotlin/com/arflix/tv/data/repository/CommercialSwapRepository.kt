@@ -45,8 +45,9 @@ class CommercialSwapRepository @Inject constructor(
     data class SwapSession(val channel: SwapChannel, val startedAt: Long) {
         fun has(id: String?): Boolean = channel.id == id
     }
-    /** The watched channel's show came back ("show"), went to commercial ("break"), or the
-     *  server gave up finding its logo ("nologo" -- the watch has already been stopped). */
+    /** The watched channel's show came back ("show"), went to commercial ("break"), its break has
+     *  run well past that channel's usual length ("overdue"), or the server gave up finding its
+     *  logo ("nologo" -- the watch has already been stopped). */
     data class Transition(val channelId: String, val name: String, val state: String)
 
     private val tag = "CommercialSwap"
@@ -105,6 +106,7 @@ class CommercialSwapRepository @Inject constructor(
         pollJob?.cancel()
         pollJob = scope.launch {
             var failures = 0
+            var overdueSent = false
             while (isActive && _session.value != null) {
                 delay(2_000)
                 val base = base().ifBlank { return@launch }
@@ -124,9 +126,9 @@ class CommercialSwapRepository @Inject constructor(
                     val o = arr.getJSONObject(i)
                     o.optString("id") to o.optString("state", "unknown")
                 }
-                val noLogo = (0 until arr.length()).any { i ->
-                    arr.getJSONObject(i).let { it.optString("id") == current.channel.id && it.optBoolean("noLogo") }
-                }
+                val mine = (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("id") == current.channel.id }
+                val noLogo = mine?.optBoolean("noLogo") == true
+                val overdue = mine?.optBoolean("overdue") == true
                 if (noLogo) {
                     _transitions.tryEmit(Transition(current.channel.id, current.channel.name, "nologo"))
                     stop()   // frees the provider connection; nothing more it can do
@@ -141,6 +143,8 @@ class CommercialSwapRepository @Inject constructor(
                 val back = new == "show" && (ch.state == "break" || (ch.state == "unknown" && ageMs > 30_000))
                 val toBreak = new == "break" && ch.state == "show"
                 if (back || toBreak) _transitions.tryEmit(Transition(ch.id, ch.name, new))
+                if (overdue && !overdueSent && new == "break") _transitions.tryEmit(Transition(ch.id, ch.name, "overdue"))
+                overdueSent = overdue && new == "break"
                 if (_session.value?.startedAt == current.startedAt) _session.value = current.copy(channel = ch.copy(state = new))
             }
         }

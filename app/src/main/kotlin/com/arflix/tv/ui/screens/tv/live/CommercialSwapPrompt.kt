@@ -48,8 +48,10 @@ import kotlinx.coroutines.launch
  */
 @Stable
 class SwapPromptState {
-    /** [actionable] false = information only; OK isn't taken from the screen. */
-    data class Prompt(val targetId: String, val title: String, val hint: String, val actionable: Boolean = true)
+    /** [actionable] false = information only; OK isn't taken from the screen. [endsWatch] false =
+     *  ignoring it keeps the watch going (an "overdue" guess; the real "is back" may still come). */
+    data class Prompt(val targetId: String, val title: String, val hint: String, val actionable: Boolean = true,
+                      val endsWatch: Boolean = true)
 
     var prompt by mutableStateOf<Prompt?>(null)
     internal var swallowOkUp = false
@@ -124,6 +126,11 @@ fun CommercialSwapPrompt(
             when {
                 t.state == "show" && playing != s.channel.id ->
                     state.prompt = SwapPromptState.Prompt(s.channel.id, "${s.channel.name} is back", "OK to return")
+                // Break ran well past this channel's usual length: the logo may have changed
+                // (holiday logo, new show) -- a guess, so ignoring it doesn't end the watch.
+                t.state == "overdue" && playing != s.channel.id ->
+                    state.prompt = SwapPromptState.Prompt(s.channel.id, "${s.channel.name} should be back by now",
+                        "OK to return", endsWatch = false)
                 t.state == "break" && state.prompt?.targetId == s.channel.id ->
                     state.prompt = null   // went straight back to commercial
             }
@@ -136,7 +143,7 @@ fun CommercialSwapPrompt(
             delay(if (p.actionable) PROMPT_MS else 10_000L)
             if (state.prompt == p) {
                 state.prompt = null
-                swap.stop()   // ignored: he stayed where he is
+                if (p.actionable && p.endsWatch) swap.stop()   // ignored: he stayed where he is
             }
         }
     }
