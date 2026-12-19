@@ -96,6 +96,10 @@ fun ChannelPip(pip: ChannelPipState, channel: EnrichedChannel?, playingChannelId
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(3_000, 10_000, 750, 1_500).build())
             .build().apply {
                 volume = 0f
+                // Not just muted: Dolby (AC-3) passes straight through to the soundbar, where volume
+                // 0 does nothing and it kept the soundbar on the PiP's sound (Joe, TBS, 2026-12-18).
+                trackSelectionParameters = trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
                 playWhenReady = true
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
             }
@@ -112,9 +116,9 @@ fun ChannelPip(pip: ChannelPipState, channel: EnrichedChannel?, playingChannelId
         player.prepare()
     }
     if (!visible) return   // guide open: keep the stream going, just don't draw it
-    Box(Modifier.fillMaxSize().zIndex(290f).padding(top = 36.dp, end = 36.dp), contentAlignment = Alignment.TopEnd) {
+    Box(Modifier.fillMaxSize().zIndex(290f).padding(top = 28.dp, end = 28.dp), contentAlignment = Alignment.TopEnd) {
         Box(
-            Modifier.width(400.dp).aspectRatio(16f / 9f)
+            Modifier.width(264.dp).aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(10.dp))
                 .border(2.dp, LiveColors.Accent, RoundedCornerShape(10.dp))
                 .background(Color.Black),
