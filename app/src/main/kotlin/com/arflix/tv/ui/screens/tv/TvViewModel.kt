@@ -242,7 +242,7 @@ class TvViewModel @Inject constructor(
         val ch = snap.channels.firstOrNull { it.id == channelId } ?: return
         val now = snap.nowNext[channelId]?.now
             ?.takeIf { System.currentTimeMillis() in it.startUtcMillis until it.endUtcMillis }
-        remoteCommandBus.liveNow = com.arflix.tv.data.repository.RemoteCommandBus.LiveNow(channelId, ch.name, ch.group, now?.title)
+        remoteCommandBus.liveNow = com.arflix.tv.data.repository.RemoteCommandBus.LiveNow(channelId, ch.chno ?: channelId, ch.name, ch.group, now?.title)
     }
 
     /** True once per voice "open the guide" (see RemoteCommandBus.pendingOpenGuide). */

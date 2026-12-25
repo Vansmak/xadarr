@@ -170,7 +170,7 @@ class WebAppServer @Inject constructor(
                         ps.isPlaying || ps.isPaused -> json(JSONObject().put("mode", "player").put("title", ps.title)
                             .put("episodeTitle", ps.episodeTitle ?: "").put("paused", ps.isPaused))
                         live != null -> json(JSONObject().put("mode", "live").put("channel", live.name)
-                            .put("number", live.channelId).put("group", live.group).put("program", live.program ?: ""))
+                            .put("number", live.number).put("group", live.group).put("program", live.program ?: ""))
                         else -> json(JSONObject().put("mode", "none"))
                     }
                 }

@@ -58,7 +58,7 @@ class RemoteCommandBus @Inject constructor() {
     @Volatile var pendingOpenGuide = false
 
     /** What Live TV is showing right now (null when not on Live TV), for voice "this game" / "what's on". */
-    data class LiveNow(val channelId: String, val name: String, val group: String, val program: String?)
+    data class LiveNow(val channelId: String, val number: String, val name: String, val group: String, val program: String?)
     @Volatile var liveNow: LiveNow? = null
 
     fun emit(command: RemoteCommand) {
