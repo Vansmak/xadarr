@@ -528,7 +528,26 @@ class MainActivity : ComponentActivity() {
                         pendingRemotePlayRequest = command
                     is com.arflix.tv.data.repository.RemoteCommand.TypeText ->
                         pendingRemoteSearchQuery = command.text
-                    com.arflix.tv.data.repository.RemoteCommand.PreviousChannel -> Unit   // LiveTvScreen handles it
+                    com.arflix.tv.data.repository.RemoteCommand.PreviousChannel,
+                    com.arflix.tv.data.repository.RemoteCommand.Pip -> Unit   // LiveTvScreen handles them
+                    is com.arflix.tv.data.repository.RemoteCommand.Seek,
+                    is com.arflix.tv.data.repository.RemoteCommand.Subtitles -> Unit   // PlayerScreen handles them
+                    is com.arflix.tv.data.repository.RemoteCommand.Open -> when (command.screen) {
+                        "guide" -> {
+                            // pendingOpenGuide is set by WebAppServer; LiveTvScreen opens the guide
+                            // right away if it is showing, else once it appears.
+                            navigateHomeSignal.value++
+                        }
+                        "music" -> navigateToSignal.tryEmit("music")
+                        "home" -> runCatching {
+                            startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_MAIN)
+                                    .addCategory(android.content.Intent.CATEGORY_HOME)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                        else -> Unit
+                    }
                     is com.arflix.tv.data.repository.RemoteCommand.DPad ->
                         dispatchRemoteDpadKey(command.key)
                 }
@@ -997,6 +1016,7 @@ fun ArflixApp(
                 "search" -> Screen.Search.route
                 "home" -> Screen.Home.createRoute()
                 "settings" -> Screen.Settings.route
+                "music" -> "music"
                 else -> null
             }
             route?.let {

@@ -138,7 +138,12 @@ class PlayerViewModel @Inject constructor(
     private val progressWebhookRepository: com.arflix.tv.data.repository.WebhookRepository,
     private val serverSessionRepository: com.arflix.tv.data.repository.ServerSessionRepository,
     private val playerStateHolder: com.arflix.tv.server.PlayerStateHolder,
+    remoteCommandBus: com.arflix.tv.data.repository.RemoteCommandBus,
 ) : ViewModel() {
+
+    /** Voice commands (seek, subtitles) for PlayerScreen; see RemoteCommandBus. */
+    val remoteCommands: kotlinx.coroutines.flow.SharedFlow<com.arflix.tv.data.repository.RemoteCommand> =
+        remoteCommandBus.incoming
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -2026,6 +2031,21 @@ class PlayerViewModel @Inject constructor(
             subtitleSelectionNonce = _uiState.value.subtitleSelectionNonce + 1
         )
         recordSubtitleUsage(subtitle)
+    }
+
+    /** Voice "subtitles on": the preferred language if there is one, else English, else the first track. */
+    fun voiceSubtitlesOn() {
+        val subs = _uiState.value.subtitles
+        if (subs.isEmpty() || _uiState.value.selectedSubtitle != null) return
+        val pref = _uiState.value.preferredSubtitleLang.lowercase()
+        fun matches(sub: Subtitle, lang: String) = lang.isNotBlank() &&
+            (sub.lang.lowercase().startsWith(lang.take(2)) || sub.label.lowercase().contains(lang))
+        val pick = subs.sortedByDescending { if (it.isEmbedded) 1 else 0 }.let { sorted ->
+            sorted.firstOrNull { matches(it, pref) }
+                ?: sorted.firstOrNull { matches(it, "en") || it.label.lowercase().contains("english") }
+                ?: sorted.first()
+        }
+        selectSubtitle(pick)
     }
 
     fun disableSubtitles() {

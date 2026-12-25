@@ -235,6 +235,10 @@ class TvViewModel @Inject constructor(
     val incomingRemoteCommands: kotlinx.coroutines.flow.SharedFlow<com.arflix.tv.data.repository.RemoteCommand> =
         remoteCommandBus.incoming
 
+    /** True once per voice "open the guide" (see RemoteCommandBus.pendingOpenGuide). */
+    fun takePendingOpenGuide(): Boolean =
+        remoteCommandBus.pendingOpenGuide.also { remoteCommandBus.pendingOpenGuide = false }
+
     val pinnedProviderChannels: StateFlow<List<RawProviderStream>> =
         pinnedProviderChannelsRepository.observePinned()
             .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())

@@ -163,6 +163,16 @@ class WebAppServer @Inject constructor(
                     remoteCommandBus.emit(RemoteCommand.PreviousChannel)
                     json(JSONObject().put("status", "ok"))
                 }
+                method == NanoHTTPD.Method.POST && uri == "/api/remote/pip" -> {
+                    remoteCommandBus.emit(RemoteCommand.Pip)
+                    json(JSONObject().put("status", "ok"))
+                }
+                method == NanoHTTPD.Method.POST && uri == "/api/remote/seek" ->
+                    handleRemoteSeek(session)
+                method == NanoHTTPD.Method.POST && uri == "/api/remote/subtitles" ->
+                    handleRemoteSubtitles(session)
+                method == NanoHTTPD.Method.POST && uri == "/api/remote/open" ->
+                    handleRemoteOpen(session)
                 method == NanoHTTPD.Method.POST && uri == "/api/remote/dpad" ->
                     handleRemoteDpad(session)
                 method == NanoHTTPD.Method.POST && uri == "/api/remote/text" ->
@@ -512,6 +522,41 @@ class WebAppServer @Inject constructor(
         val key = runCatching { DPadKey.valueOf(JSONObject(raw).optString("key").uppercase()) }.getOrNull()
             ?: return json(JSONObject().put("status", "error").put("message", "unknown key"))
         remoteCommandBus.emit(RemoteCommand.DPad(key))
+        return json(JSONObject().put("status", "ok"))
+    }
+
+    private fun remoteBody(session: NanoHTTPD.IHTTPSession): JSONObject? {
+        val bodyMap = HashMap<String, String>()
+        runCatching { session.parseBody(bodyMap) }
+        return bodyMap["postData"]?.let { runCatching { JSONObject(it) }.getOrNull() }
+    }
+
+    /** {"seconds": 30} forward, {"seconds": -10} back. VOD player only (live TV has no buffer to skip in). */
+    private fun handleRemoteSeek(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val seconds = remoteBody(session)?.optInt("seconds", 0) ?: 0
+        if (seconds == 0 || kotlin.math.abs(seconds) > 3600) {
+            return json(JSONObject().put("status", "error").put("message", "seconds must be between -3600 and 3600, not 0"))
+        }
+        remoteCommandBus.emit(RemoteCommand.Seek(seconds))
+        return json(JSONObject().put("status", "ok"))
+    }
+
+    /** {"on": true|false}. VOD player only. */
+    private fun handleRemoteSubtitles(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val body = remoteBody(session)
+        if (body == null || !body.has("on")) return json(JSONObject().put("status", "error").put("message", "need {\"on\": true|false}"))
+        remoteCommandBus.emit(RemoteCommand.Subtitles(body.optBoolean("on")))
+        return json(JSONObject().put("status", "ok"))
+    }
+
+    /** {"screen": "guide" | "music" | "home"}. */
+    private fun handleRemoteOpen(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val screen = remoteBody(session)?.optString("screen")?.trim()?.lowercase().orEmpty()
+        if (screen !in setOf("guide", "music", "home")) {
+            return json(JSONObject().put("status", "error").put("message", "screen must be guide, music or home"))
+        }
+        if (screen == "guide") remoteCommandBus.pendingOpenGuide = true   // before emit: LiveTvScreen may read it first
+        remoteCommandBus.emit(RemoteCommand.Open(screen))
         return json(JSONObject().put("status", "ok"))
     }
 

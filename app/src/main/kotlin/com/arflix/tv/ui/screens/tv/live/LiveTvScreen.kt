@@ -1163,6 +1163,10 @@ fun LiveTvScreen(
     // currentStreamUrl's raw-snapshot fallback (still in place, fixes the category-scoped
     // playingChannel lookup) this should cover the case fully now.
     var remoteSearchQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(viewModel) {   // voice "open the guide" sent from another screen
+        delay(1500)
+        if (viewModel.takePendingOpenGuide()) exitFullScreenPlayback()
+    }
     LaunchedEffect(viewModel) {
         viewModel.incomingRemoteCommands.collect { command ->
             when (command) {
@@ -1177,6 +1181,9 @@ fun LiveTvScreen(
                     hudPokeSignal++
                 }
                 com.arflix.tv.data.repository.RemoteCommand.PreviousChannel -> { returnToPreviousChannel(); isFullScreen = true }
+                com.arflix.tv.data.repository.RemoteCommand.Pip -> { pipLeaving(pip, playingChannelId) { returnToPreviousChannel() }; isFullScreen = true }
+                is com.arflix.tv.data.repository.RemoteCommand.Open ->
+                    if (command.screen == "guide" && viewModel.takePendingOpenGuide()) exitFullScreenPlayback()
                 is com.arflix.tv.data.repository.RemoteCommand.TypeText -> {
                     remoteSearchQuery = command.text
                     searchOpen = true

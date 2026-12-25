@@ -927,6 +927,20 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(viewModel) {   // voice: "skip 30", "back 10", "subtitles on/off"
+        viewModel.remoteCommands.collect { command ->
+            when (command) {
+                is com.arflix.tv.data.repository.RemoteCommand.Seek -> {
+                    queueControlsSeek(command.seconds * 1000L)
+                    showControls = true
+                }
+                is com.arflix.tv.data.repository.RemoteCommand.Subtitles ->
+                    if (command.on) viewModel.voiceSubtitlesOn() else viewModel.disableSubtitles()
+                else -> Unit
+            }
+        }
+    }
+
     val commitControlsSeekNow: () -> Unit = commitSeek@{
         if (playerReleased) return@commitSeek
         if (isControlScrubbing) {

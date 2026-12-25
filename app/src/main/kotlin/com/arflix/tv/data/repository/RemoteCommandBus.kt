@@ -25,7 +25,15 @@ sealed class RemoteCommand {
     data class DPad(val key: DPadKey) : RemoteCommand()
     /** Voice "go back": the live guide's own previous channel (same as a Right tap). */
     object PreviousChannel : RemoteCommand()
+    /** Voice "PiP": same as holding Right — back to the previous channel, the one left stays in a PiP. */
+    object Pip : RemoteCommand()
     data class TypeText(val text: String) : RemoteCommand()
+    /** Voice "skip 30" / "back 10": seconds to jump in the VOD player (negative = back). */
+    data class Seek(val seconds: Int) : RemoteCommand()
+    /** Voice "subtitles on/off" in the VOD player. */
+    data class Subtitles(val on: Boolean) : RemoteCommand()
+    /** Voice "open the guide / music / home": guide, music or home (the TV's own launcher). */
+    data class Open(val screen: String) : RemoteCommand()
 }
 
 enum class DPadKey {
@@ -45,6 +53,9 @@ enum class DPadKey {
 class RemoteCommandBus @Inject constructor() {
     private val _incoming = MutableSharedFlow<RemoteCommand>(extraBufferCapacity = 4)
     val incoming: SharedFlow<RemoteCommand> = _incoming
+
+    /** Set with Open("guide") while Live TV isn't on screen yet; LiveTvScreen opens the guide once it is. */
+    @Volatile var pendingOpenGuide = false
 
     fun emit(command: RemoteCommand) {
         _incoming.tryEmit(command)
