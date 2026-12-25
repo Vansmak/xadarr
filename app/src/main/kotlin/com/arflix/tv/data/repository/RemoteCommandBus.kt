@@ -57,6 +57,10 @@ class RemoteCommandBus @Inject constructor() {
     /** Set with Open("guide") while Live TV isn't on screen yet; LiveTvScreen opens the guide once it is. */
     @Volatile var pendingOpenGuide = false
 
+    /** What Live TV is showing right now (null when not on Live TV), for voice "this game" / "what's on". */
+    data class LiveNow(val channelId: String, val name: String, val group: String, val program: String?)
+    @Volatile var liveNow: LiveNow? = null
+
     fun emit(command: RemoteCommand) {
         _incoming.tryEmit(command)
     }

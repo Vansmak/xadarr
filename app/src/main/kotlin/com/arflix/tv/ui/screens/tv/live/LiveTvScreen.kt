@@ -1163,6 +1163,10 @@ fun LiveTvScreen(
     // currentStreamUrl's raw-snapshot fallback (still in place, fixes the category-scoped
     // playingChannel lookup) this should cover the case fully now.
     var remoteSearchQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(playingChannelId) {   // voice API: what's on (refreshed for the EPG while it plays)
+        while (true) { viewModel.publishLiveNow(playingChannelId); delay(60_000) }
+    }
+    DisposableEffect(viewModel) { onDispose { viewModel.publishLiveNow(null) } }
     LaunchedEffect(viewModel) {   // voice "open the guide" sent from another screen
         delay(1500)
         if (viewModel.takePendingOpenGuide()) exitFullScreenPlayback()

@@ -235,6 +235,16 @@ class TvViewModel @Inject constructor(
     val incomingRemoteCommands: kotlinx.coroutines.flow.SharedFlow<com.arflix.tv.data.repository.RemoteCommand> =
         remoteCommandBus.incoming
 
+    /** Live TV tells the voice API what's on (GET /api/remote/now-playing); null id = left Live TV. */
+    fun publishLiveNow(channelId: String?) {
+        if (channelId == null) { remoteCommandBus.liveNow = null; return }
+        val snap = _uiState.value.snapshot
+        val ch = snap.channels.firstOrNull { it.id == channelId } ?: return
+        val now = snap.nowNext[channelId]?.now
+            ?.takeIf { System.currentTimeMillis() in it.startUtcMillis until it.endUtcMillis }
+        remoteCommandBus.liveNow = com.arflix.tv.data.repository.RemoteCommandBus.LiveNow(channelId, ch.name, ch.group, now?.title)
+    }
+
     /** True once per voice "open the guide" (see RemoteCommandBus.pendingOpenGuide). */
     fun takePendingOpenGuide(): Boolean =
         remoteCommandBus.pendingOpenGuide.also { remoteCommandBus.pendingOpenGuide = false }
