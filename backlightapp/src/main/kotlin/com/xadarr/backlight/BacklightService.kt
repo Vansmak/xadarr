@@ -124,6 +124,23 @@ class BacklightService : Service() {
     private var raw = ByteArray(W * H * 4)
     private var haveFrame = false
     @Volatile private var screenOn = true
+    /** The light's own on/off in WLED (Home Assistant's Family Room switch): off = stay quiet. */
+    @Volatile private var stripOn = true
+    private var lastStateCheck = 0L
+    private val stateExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun checkStripOn() {
+        val host = BacklightSettings.host
+        stateExec.execute {
+            runCatching {
+                val c = java.net.URL("http://$host/json/state").openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 1500; c.readTimeout = 1500
+                val body = c.inputStream.bufferedReader().use { it.readText() }
+                c.disconnect()
+                Regex("\"on\"\\s*:\\s*(true|false)").find(body)?.groupValues?.get(1)?.let { stripOn = it == "true" }
+            }   // unreachable: keep the last answer
+        }
+    }
 
     private val screenRx = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { screenOn = i.action != Intent.ACTION_SCREEN_OFF }
@@ -179,7 +196,9 @@ class BacklightService : Service() {
         override fun run() {
             val h = handler ?: return
             val t0 = SystemClock.uptimeMillis()
-            if (screenOn) {
+            val now = SystemClock.uptimeMillis()
+            if (screenOn && now - lastStateCheck > 3_000) { lastStateCheck = now; checkStripOn() }
+            if (screenOn && (stripOn || now < testUntil)) {
                 readFrame()
                 val e = edges
                 // A still screen (launcher, paused) gives no new image: resend the last colours
@@ -240,6 +259,7 @@ class BacklightService : Service() {
     override fun onDestroy() {
         running = false
         handler?.removeCallbacksAndMessages(null)
+        stateExec.shutdownNow()
         runCatching { unregisterReceiver(screenRx) }
         runCatching { display?.release() }
         runCatching { reader?.close() }

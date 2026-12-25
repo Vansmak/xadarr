@@ -13,6 +13,7 @@
 
     <application
         android:label="Xadarr Backlight"
+        android:usesCleartextTraffic="true"
         android:icon="@drawable/ic_launcher"
         android:banner="@drawable/banner"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
