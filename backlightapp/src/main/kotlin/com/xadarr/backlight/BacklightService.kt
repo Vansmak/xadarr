@@ -126,6 +126,8 @@ class BacklightService : Service() {
     @Volatile private var screenOn = true
     /** The light's own on/off in WLED (Home Assistant's Family Room switch): off = stay quiet. */
     @Volatile private var stripOn = true
+    /** WLED live override set (music mode from Home Assistant): don't send, don't switch it off. */
+    @Volatile private var musicMode = false
     private var lastStateCheck = 0L
     private val stateExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -140,6 +142,8 @@ class BacklightService : Service() {
                 val body = c.inputStream.bufferedReader().use { it.readText() }
                 c.disconnect()
                 Regex("\"on\"\\s*:\\s*(true|false)").find(body)?.groupValues?.get(1)?.let { stripOn = it == "true" }
+                // WLED "live override" (lor 1/2): Home Assistant's music mode owns the strip.
+                Regex("\"lor\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.get(1)?.let { musicMode = it != "0" }
             }   // unreachable: keep the last answer
         }
     }
@@ -169,7 +173,7 @@ class BacklightService : Service() {
 
     private fun sleepStrip() = stateExec.execute {
         checkStripOnNow()
-        if (stripOn && postOn(false)) {
+        if (stripOn && !musicMode && postOn(false)) {
             stripOn = false
             wePutToSleep.edit().putBoolean("we_turned_off", true).apply()
         }
@@ -236,7 +240,7 @@ class BacklightService : Service() {
             val t0 = SystemClock.uptimeMillis()
             val now = SystemClock.uptimeMillis()
             if (screenOn && now - lastStateCheck > 3_000) { lastStateCheck = now; checkStripOn() }
-            if (screenOn && (stripOn || now < testUntil)) {
+            if (screenOn && ((stripOn && !musicMode) || now < testUntil)) {
                 readFrame()
                 val e = edges
                 // A still screen (launcher, paused) gives no new image: resend the last colours
