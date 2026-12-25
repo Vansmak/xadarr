@@ -128,6 +128,8 @@ class BacklightService : Service() {
     @Volatile private var stripOn = true
     /** WLED live override set (music mode from Home Assistant): don't send, don't switch it off. */
     @Volatile private var musicMode = false
+    /** Something else (the phone's music app) is streaming to the strip: don't fight it. */
+    @Volatile private var otherSender = false
     private var lastStateCheck = 0L
     private val stateExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -144,6 +146,15 @@ class BacklightService : Service() {
                 Regex("\"on\"\\s*:\\s*(true|false)").find(body)?.groupValues?.get(1)?.let { stripOn = it == "true" }
                 // WLED "live override" (lor 1/2): Home Assistant's music mode owns the strip.
                 Regex("\"lor\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.get(1)?.let { musicMode = it != "0" }
+                // Another sender (the phone's music app sends Art-Net; we send DDP) has the strip:
+                // step aside until it stops (WLED drops it after its realtime timeout).
+                val ic = java.net.URL("http://$host/json/info").openConnection() as java.net.HttpURLConnection
+                ic.connectTimeout = 1500; ic.readTimeout = 1500
+                val info = ic.inputStream.bufferedReader().use { it.readText() }
+                ic.disconnect()
+                val live = Regex("\"live\"\\s*:\\s*(true|false)").find(info)?.groupValues?.get(1) == "true"
+                val mode = Regex("\"lm\"\\s*:\\s*\"([^\"]*)\"").find(info)?.groupValues?.get(1) ?: ""
+                otherSender = live && mode.isNotEmpty() && !mode.startsWith("DDP")
             }   // unreachable: keep the last answer
         }
     }
@@ -173,7 +184,7 @@ class BacklightService : Service() {
 
     private fun sleepStrip() = stateExec.execute {
         checkStripOnNow()
-        if (stripOn && !musicMode && postOn(false)) {
+        if (stripOn && !musicMode && !otherSender && postOn(false)) {
             stripOn = false
             wePutToSleep.edit().putBoolean("we_turned_off", true).apply()
         }
@@ -240,7 +251,7 @@ class BacklightService : Service() {
             val t0 = SystemClock.uptimeMillis()
             val now = SystemClock.uptimeMillis()
             if (screenOn && now - lastStateCheck > 3_000) { lastStateCheck = now; checkStripOn() }
-            if (screenOn && ((stripOn && !musicMode) || now < testUntil)) {
+            if (screenOn && ((stripOn && !musicMode && !otherSender) || now < testUntil)) {
                 readFrame()
                 val e = edges
                 // A still screen (launcher, paused) gives no new image: resend the last colours
