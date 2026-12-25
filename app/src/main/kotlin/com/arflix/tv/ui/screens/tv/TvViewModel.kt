@@ -1199,12 +1199,16 @@ class TvViewModel @Inject constructor(
     private fun startIptvRefreshFlagPoller() {
         if (iptvRefreshPollJob?.isActive == true) return
         iptvRefreshPollJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(5 * 60_000L) // let startup settle before first check
+            delay(60_000L) // let startup settle before first check
             while (true) {
                 val ts = runCatching { cloudSyncRepository.iptvRefreshTimestamp() }.getOrNull()
                 if (ts != null) {
-                    if (lastKnownIptvRefreshAt == 0L) {
-                        lastKnownIptvRefreshAt = ts // baseline — don't refresh on first poll
+                    // First poll: reload if Dispatcharr changed after our copy was downloaded.
+                    // It used to only take a baseline, so a TV started after the day's refresh
+                    // kept yesterday's NFL event names until the next one (Joe, 2026-12-25).
+                    val loadedAtSec = iptvRepository.playlistLoadedAtMs() / 1000
+                    if (lastKnownIptvRefreshAt == 0L && (loadedAtSec == 0L || ts <= loadedAtSec)) {
+                        lastKnownIptvRefreshAt = ts
                     } else if (ts > lastKnownIptvRefreshAt) {
                         lastKnownIptvRefreshAt = ts
                         withContext(Dispatchers.Main) {

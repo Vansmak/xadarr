@@ -218,6 +218,8 @@ class IptvRepository @Inject constructor(
 
     @Volatile
     private var cachedPlaylistAt: Long = 0L
+    /** When the cached channel list was downloaded (0 = never). */
+    fun playlistLoadedAtMs(): Long = cachedPlaylistAt
 
     @Volatile
     private var cachedEpgAt: Long = 0L
