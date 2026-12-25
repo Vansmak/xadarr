@@ -528,6 +528,7 @@ class MainActivity : ComponentActivity() {
                         pendingRemotePlayRequest = command
                     is com.arflix.tv.data.repository.RemoteCommand.TypeText ->
                         pendingRemoteSearchQuery = command.text
+                    com.arflix.tv.data.repository.RemoteCommand.PreviousChannel -> Unit   // LiveTvScreen handles it
                     is com.arflix.tv.data.repository.RemoteCommand.DPad ->
                         dispatchRemoteDpadKey(command.key)
                 }

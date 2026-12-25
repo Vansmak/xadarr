@@ -1176,6 +1176,7 @@ fun LiveTvScreen(
                     isFullScreen = true
                     hudPokeSignal++
                 }
+                com.arflix.tv.data.repository.RemoteCommand.PreviousChannel -> { returnToPreviousChannel(); isFullScreen = true }
                 is com.arflix.tv.data.repository.RemoteCommand.TypeText -> {
                     remoteSearchQuery = command.text
                     searchOpen = true

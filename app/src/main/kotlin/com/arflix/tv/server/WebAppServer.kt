@@ -159,6 +159,10 @@ class WebAppServer @Inject constructor(
                     runBlocking { handleRemoteTuneChannel(session) }
                 method == NanoHTTPD.Method.POST && uri == "/api/remote/play-title" ->
                     handleRemotePlayTitle(session)
+                method == NanoHTTPD.Method.POST && uri == "/api/remote/previous-channel" -> {
+                    remoteCommandBus.emit(RemoteCommand.PreviousChannel)
+                    json(JSONObject().put("status", "ok"))
+                }
                 method == NanoHTTPD.Method.POST && uri == "/api/remote/dpad" ->
                     handleRemoteDpad(session)
                 method == NanoHTTPD.Method.POST && uri == "/api/remote/text" ->

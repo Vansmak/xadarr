@@ -23,6 +23,8 @@ sealed class RemoteCommand {
         val episode: Int?,
     ) : RemoteCommand()
     data class DPad(val key: DPadKey) : RemoteCommand()
+    /** Voice "go back": the live guide's own previous channel (same as a Right tap). */
+    object PreviousChannel : RemoteCommand()
     data class TypeText(val text: String) : RemoteCommand()
 }
 
