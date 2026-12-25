@@ -440,13 +440,35 @@ class WebAppServer @Inject constructor(
         val bodyMap = HashMap<String, String>()
         session.parseBody(bodyMap)
         val raw = bodyMap["postData"] ?: return json(JSONObject().put("status", "error").put("message", "empty body"))
-        val epgId = JSONObject(raw).optString("epgId").trim()
-        if (epgId.isBlank()) return json(JSONObject().put("status", "error").put("message", "epgId required"))
+        val body = JSONObject(raw)
+        val epgId = body.optString("epgId").trim()
+        val name = body.optString("name").trim()
+        if (epgId.isBlank() && name.isBlank()) return json(JSONObject().put("status", "error").put("message", "epgId or name required"))
         val snapshot = iptvRepository.getMemoryCachedSnapshot() ?: iptvRepository.getCachedSnapshotOrNull()
-        val channel = snapshot?.channels?.firstOrNull { it.epgId?.equals(epgId, ignoreCase = true) == true }
+        val channel = if (epgId.isNotBlank()) snapshot?.channels?.firstOrNull { it.epgId?.equals(epgId, ignoreCase = true) == true }
+            else snapshot?.let { channelByName(it, name) }
         if (channel == null) return json(JSONObject().put("status", "not_found"))
         remoteCommandBus.emit(RemoteCommand.TuneChannel(channel.id))
         return json(JSONObject().put("status", "tuned").put("name", channel.name))
+    }
+
+    /**
+     * Voice ("put on Fox News", "channel 7"): best guide match for spoken words. Shown groups
+     * first; exact name, then channel number, then starts-with, then contains (shortest wins).
+     */
+    private fun channelByName(snapshot: com.arflix.tv.data.model.IptvSnapshot, spoken: String): com.arflix.tv.data.model.IptvChannel? {
+        fun norm(x: String) = x.lowercase().replace("&", "and").replace(Regex("[^a-z0-9.]"), "")
+        val q = norm(spoken.replace(Regex("(?i)^(the )?channel\\s+"), ""))
+        if (q.isEmpty()) return null
+        val hidden = (snapshot.hiddenGroups + snapshot.removedGroups).toSet()
+        val (shown, rest) = snapshot.channels.partition { it.group !in hidden }
+        for (pool in listOf(shown, rest)) {
+            pool.firstOrNull { norm(it.name) == q }?.let { return it }
+            if (q.all { it.isDigit() || it == '.' }) pool.firstOrNull { it.chno == q }?.let { return it }
+            pool.filter { norm(it.name).startsWith(q) }.minByOrNull { it.name.length }?.let { return it }
+            pool.filter { norm(it.name).contains(q) }.minByOrNull { it.name.length }?.let { return it }
+        }
+        return null
     }
 
     private fun handleRemotePlayTitle(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
@@ -456,10 +478,25 @@ class WebAppServer @Inject constructor(
         val body = JSONObject(raw)
         val typeStr = body.optString("mediaType")
         val mediaType = if (typeStr == "show" || typeStr == "tv") MediaType.TV else MediaType.MOVIE
-        val tmdbId = body.optInt("tmdbId", -1)
-        if (tmdbId <= 0) return json(JSONObject().put("status", "error").put("message", "tmdbId required"))
+        var tmdbId = body.optInt("tmdbId", -1)
         val season = body.optInt("season", -1).takeIf { it >= 0 }
         val episode = body.optInt("episode", -1).takeIf { it >= 0 }
+        // Voice: {"query": "The Bear"} (mediaType optional). Top TMDB match; a show with no
+        // season/episode opens Details and plays the next unwatched episode, like picking it.
+        val query = body.optString("query").trim()
+        if (tmdbId <= 0 && query.isNotBlank()) {
+            val hit = runBlocking {
+                runCatching { tmdbApi.searchMulti(Constants.TMDB_API_KEY, query).results }.getOrDefault(emptyList())
+            }.firstOrNull { r ->
+                val t = r.mediaType
+                (t == "movie" || t == "tv") && (typeStr.isBlank() || (t == "tv") == (typeStr == "show" || typeStr == "tv"))
+            } ?: return json(JSONObject().put("status", "not_found"))
+            val type = if (hit.mediaType == "tv") MediaType.TV else MediaType.MOVIE
+            remoteCommandBus.emit(RemoteCommand.PlayTitle(type, hit.id, season, episode))
+            return json(JSONObject().put("status", "queued").put("title", hit.title ?: hit.name ?: "")
+                .put("mediaType", if (type == MediaType.TV) "show" else "movie"))
+        }
+        if (tmdbId <= 0) return json(JSONObject().put("status", "error").put("message", "tmdbId or query required"))
         remoteCommandBus.emit(RemoteCommand.PlayTitle(mediaType, tmdbId, season, episode))
         return json(JSONObject().put("status", "queued"))
     }
