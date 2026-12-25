@@ -1180,8 +1180,20 @@ fun LiveTvScreen(
                     isFullScreen = true
                     hudPokeSignal++
                 }
-                com.arflix.tv.data.repository.RemoteCommand.PreviousChannel -> { returnToPreviousChannel(); isFullScreen = true }
-                com.arflix.tv.data.repository.RemoteCommand.Pip -> { pipLeaving(pip, playingChannelId) { returnToPreviousChannel() }; isFullScreen = true }
+                com.arflix.tv.data.repository.RemoteCommand.PreviousChannel -> {
+                    // With a PiP up, "go back" means back to the game in it, not the last channel surfed.
+                    val back = pip.channelId
+                    pip.armedId = null
+                    if (back != null && back != playingChannelId) {
+                        notePreviousChannel(); playingChannelId = back; focusedChannelId = back
+                        playingCatchupProgram = null; hudPokeSignal++
+                    } else returnToPreviousChannel()
+                    isFullScreen = true
+                }
+                com.arflix.tv.data.repository.RemoteCommand.Pip -> playingChannelId?.let {
+                    pip.armedId = it
+                    guideMessage = "Surf anywhere. This channel stays in the corner. Say \"go back\" to return."
+                }
                 is com.arflix.tv.data.repository.RemoteCommand.Open ->
                     if (command.screen == "guide" && viewModel.takePendingOpenGuide()) exitFullScreenPlayback()
                 is com.arflix.tv.data.repository.RemoteCommand.TypeText -> {

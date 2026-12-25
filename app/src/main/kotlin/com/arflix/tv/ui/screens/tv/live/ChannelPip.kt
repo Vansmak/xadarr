@@ -53,6 +53,8 @@ import com.arflix.tv.network.OkHttpProvider
 @Stable
 class ChannelPipState {
     var channelId by mutableStateOf<String?>(null)
+    /** Voice "it's a commercial": the channel to put in the PiP as soon as anything else is tuned. */
+    var armedId by mutableStateOf<String?>(null)
 }
 
 /** Hold Right in fullscreen: [tunePrevious] flips to the previous channel; [playing] is the one left. */
@@ -77,6 +79,11 @@ fun ChannelPip(pip: ChannelPipState, channel: EnrichedChannel?, playingChannelId
     }
     // Tuned it by hand (guide, number, grid): no point showing it twice.
     LaunchedEffect(id, playingChannelId) { if (id != null && id == playingChannelId) pip.channelId = null }
+    // Voice "it's a commercial": surf any way you like; the first other channel brings the PiP up.
+    LaunchedEffect(pip.armedId, playingChannelId) {
+        val armed = pip.armedId ?: return@LaunchedEffect
+        if (playingChannelId != null && playingChannelId != armed) { pip.channelId = armed; pip.armedId = null }
+    }
     if (id == null || channel == null || channel.id != id) return
     val context = LocalContext.current
     val player = remember {
