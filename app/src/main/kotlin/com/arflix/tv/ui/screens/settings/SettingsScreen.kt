@@ -991,7 +991,7 @@ fun SettingsScreen(
                                                 39 -> viewModel.setLanSyncMaster(!uiState.lanSyncMaster)
                                                 40 -> showWatchlistApiPortDialog = true
                                                 45 -> showDeviceNameDialog = true
-                                                47 -> com.arflix.tv.backlight.BacklightSettings.setEnabled(context, !com.arflix.tv.backlight.BacklightSettings.enabled)
+                                                47 -> com.arflix.tv.backlight.BacklightCapture.toggle(context)
                                                 48 -> showBacklightHostDialog = true
                                                 49 -> showBacklightLedsDialog = true
                                                 37 -> context.startActivity(
@@ -1767,6 +1767,7 @@ fun SettingsScreen(
                 currentValue = com.arflix.tv.backlight.BacklightSettings.host,
                 onSave = {
                     com.arflix.tv.backlight.BacklightSettings.setHost(context, it)
+                    com.arflix.tv.backlight.BacklightCapture.reload(context)
                     showBacklightHostDialog = false
                 },
                 onDismiss = { showBacklightHostDialog = false }
@@ -1779,6 +1780,7 @@ fun SettingsScreen(
                 currentValue = com.arflix.tv.backlight.BacklightSettings.ledCount.toString(),
                 onSave = {
                     com.arflix.tv.backlight.BacklightSettings.setLedCount(context, it)
+                    com.arflix.tv.backlight.BacklightCapture.reload(context)
                     showBacklightLedsDialog = false
                 },
                 onDismiss = { showBacklightLedsDialog = false }
@@ -5581,7 +5583,7 @@ private fun TvGeneralSettingsRows(
                 40 -> SettingsRow(Icons.Default.Settings, "Local Server Port", "Port for the local API server — used by xadarr-server and LAN sync peers", watchlistApiPort.toString(), focusedIndex == localIndex, onLanSyncPortClick, Modifier.settingsFocusSlot(localIndex))
                 47 -> {
                     androidx.compose.runtime.remember { com.arflix.tv.backlight.BacklightSettings.load(context) }
-                    SettingsRow(Icons.Default.Palette, "TV Backlight Sync", "WLED strip follows the picture while Xadarr plays. This device only, never synced", com.arflix.tv.backlight.BacklightSettings.summary(), focusedIndex == localIndex, { com.arflix.tv.backlight.BacklightSettings.setEnabled(context, !com.arflix.tv.backlight.BacklightSettings.enabled) }, Modifier.settingsFocusSlot(localIndex))
+                    SettingsRow(Icons.Default.Palette, "TV Backlight Sync", "WLED strip follows the screen. This device only, never synced", com.arflix.tv.backlight.BacklightSettings.summary(), focusedIndex == localIndex, { com.arflix.tv.backlight.BacklightCapture.toggle(context) }, Modifier.settingsFocusSlot(localIndex))
                 }
                 48 -> SettingsRow(Icons.Default.Language, "Backlight Address", "WLED IP address, e.g. 192.168.1.50", com.arflix.tv.backlight.BacklightSettings.host.ifBlank { "Not set" }, focusedIndex == localIndex, onBacklightHostClick, Modifier.settingsFocusSlot(localIndex))
                 49 -> SettingsRow(Icons.Default.Settings, "Backlight LEDs", "LEDs on the strip: up the left, across the top, down the right", com.arflix.tv.backlight.BacklightSettings.ledCount.toString(), focusedIndex == localIndex, onBacklightLedsClick, Modifier.settingsFocusSlot(localIndex))

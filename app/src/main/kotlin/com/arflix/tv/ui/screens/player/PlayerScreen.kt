@@ -2164,13 +2164,10 @@ fun PlayerScreen(
         // Keep PlayerView mounted as soon as we have a stream URL.
         // A real video surface must exist during startup, otherwise some streams never transition out of buffering.
         if (uiState.selectedStreamUrl != null) {
-            val backlightTarget = remember { com.arflix.tv.backlight.BacklightTarget() }
-            com.arflix.tv.backlight.BacklightSync(exoPlayer, backlightTarget)
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         player = exoPlayer
-                        backlightTarget.view = this
                         useController = false
                         setKeepContentOnPlayerReset(true)
                         resizeMode = playerResizeMode

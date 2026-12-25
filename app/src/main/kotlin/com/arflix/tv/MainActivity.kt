@@ -549,6 +549,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.arflix.tv.backlight.BacklightCapture.ensure(this)   // no-op unless this device turned it on
         // TV-only: resuming from background should always land back on Live TV (Home), matching
         // the TiviMate-style "always resume live" behavior the guide is built around. On mobile
         // this fired unconditionally too, so backgrounding the app from Settings, a bookmark

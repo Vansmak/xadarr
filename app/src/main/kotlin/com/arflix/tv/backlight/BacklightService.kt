@@ -1,0 +1,244 @@
+package com.arflix.tv.backlight
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.SystemClock
+import com.arflix.tv.R
+
+/** Start / stop the whole-screen backlight. Only ever runs where this device's own setting says so. */
+object BacklightCapture {
+    private var lastAsk = 0L
+
+    /** Called on app start, at boot and when the setting is turned on: start if wanted and not running. */
+    fun ensure(ctx: Context) {
+        BacklightSettings.load(ctx)
+        if (!BacklightSettings.enabled || BacklightSettings.host.isBlank() || BacklightService.running) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAsk < 15_000) return   // the consent screen is already up / just answered
+        lastAsk = now
+        runCatching {
+            ctx.startActivity(
+                Intent(ctx, BacklightConsentActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            )
+        }
+    }
+
+    fun stop(ctx: Context) {
+        runCatching { ctx.stopService(Intent(ctx, BacklightService::class.java)) }
+    }
+
+    /** Address or LED count changed. */
+    fun reload(ctx: Context) {
+        if (BacklightService.running) {
+            runCatching { ctx.startService(Intent(ctx, BacklightService::class.java).setAction(BacklightService.ACTION_RELOAD)) }
+        } else ensure(ctx)
+    }
+
+    fun toggle(ctx: Context) {
+        BacklightSettings.setEnabled(ctx, !BacklightSettings.enabled)
+        if (BacklightSettings.enabled) { lastAsk = 0L; ensure(ctx) } else stop(ctx)
+    }
+}
+
+/**
+ * Android's "start screen capture?" step. Invisible once the PROJECT_MEDIA app-op is allowed for
+ * Xadarr on that device (set once over adb), so it doesn't ask again after restarts.
+ */
+class BacklightConsentActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        if (mpm == null) { finish(); return }
+        @Suppress("DEPRECATION")
+        startActivityForResult(mpm.createScreenCaptureIntent(), 1)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK && data != null) {
+            val i = Intent(this, BacklightService::class.java)
+                .putExtra(BacklightService.EXTRA_CODE, resultCode)
+                .putExtra(BacklightService.EXTRA_DATA, data)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+            }
+        }
+        finish()
+        overridePendingTransition(0, 0)
+    }
+}
+
+/** After a Shield restart, pick the backlight back up without opening Xadarr. */
+class BacklightBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            BacklightCapture.ensure(context)
+        }
+    }
+}
+
+class BacklightService : Service() {
+    companion object {
+        @Volatile var running = false
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
+        const val ACTION_RELOAD = "com.arflix.tv.backlight.RELOAD"
+        private const val CHANNEL = "backlight"
+        private const val NOTIF_ID = 4048
+        private const val FRAME_MS = 33L
+    }
+
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    @Volatile private var sender: DdpSender? = null
+    @Volatile private var edges: EdgeSampler? = null
+    private val frame = IntArray(W * H)
+    private var haveFrame = false
+    @Volatile private var screenOn = true
+
+    private val screenRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { screenOn = i.action != Intent.ACTION_SCREEN_OFF }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        goForeground()
+        if (projection != null) {
+            if (intent?.action == ACTION_RELOAD) handler?.post { configure() }
+            return START_NOT_STICKY
+        }
+        val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
+        @Suppress("DEPRECATION")
+        val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
+        BacklightSettings.load(this)
+        if (data == null || !BacklightSettings.enabled || BacklightSettings.host.isBlank()) { stopSelf(); return START_NOT_STICKY }
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val proj = runCatching { mpm?.getMediaProjection(code, data) }.getOrNull()
+        if (proj == null) { stopSelf(); return START_NOT_STICKY }
+        projection = proj
+        val t = HandlerThread("xadarr-backlight").apply { start() }
+        thread = t
+        val h = Handler(t.looper)
+        handler = h
+        proj.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { stopSelf() }
+        }, h)
+        val r = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2)
+        reader = r
+        display = runCatching {
+            proj.createVirtualDisplay("xadarr-backlight", W, H, resources.displayMetrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, h)
+        }.getOrNull()
+        if (display == null) { stopSelf(); return START_NOT_STICKY }
+        registerReceiver(screenRx, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+        })
+        running = true
+        h.post { configure(); h.post(tick) }
+        return START_NOT_STICKY
+    }
+
+    private fun configure() {
+        sender?.close()
+        sender = DdpSender(BacklightSettings.host)
+        edges = EdgeSampler(BacklightSettings.ledCount)
+        haveFrame = false
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val h = handler ?: return
+            val t0 = SystemClock.uptimeMillis()
+            if (screenOn) {
+                readFrame()
+                val e = edges
+                // A still screen (launcher, paused) gives no new image: resend the last colours
+                // anyway, or WLED times out of realtime and flips back to its own colour.
+                if (haveFrame && e != null) sender?.send(e.bytes)
+            }
+            h.postDelayed(this, (FRAME_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(5L))
+        }
+    }
+
+    private fun readFrame() {
+        val img = runCatching { reader?.acquireLatestImage() }.getOrNull() ?: return
+        try {
+            val plane = img.planes[0]
+            val buf = plane.buffer
+            val ps = plane.pixelStride
+            val rs = plane.rowStride
+            val w = minOf(W, img.width)
+            val h = minOf(H, img.height)
+            for (y in 0 until h) {
+                var o = y * rs
+                for (x in 0 until w) {
+                    val r = buf.get(o).toInt() and 0xFF
+                    val g = buf.get(o + 1).toInt() and 0xFF
+                    val b = buf.get(o + 2).toInt() and 0xFF
+                    frame[y * W + x] = (r shl 16) or (g shl 8) or b
+                    o += ps
+                }
+            }
+        } finally {
+            img.close()
+        }
+        edges?.update(frame)
+        haveFrame = true
+    }
+
+    private fun goForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26 && nm?.getNotificationChannel(CHANNEL) == null) {
+            nm?.createNotificationChannel(NotificationChannel(CHANNEL, "TV backlight", NotificationManager.IMPORTANCE_MIN))
+        }
+        val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this))
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("TV backlight")
+            .setContentText("Strip follows the screen")
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else startForeground(NOTIF_ID, n)
+    }
+
+    override fun onDestroy() {
+        running = false
+        handler?.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(screenRx) }
+        runCatching { display?.release() }
+        runCatching { reader?.close() }
+        runCatching { projection?.stop() }
+        val s = sender
+        val t = thread
+        // Socket close off the main thread; then let the capture thread go.
+        Thread { s?.close(); t?.quitSafely() }.start()
+        projection = null
+        super.onDestroy()
+    }
+}

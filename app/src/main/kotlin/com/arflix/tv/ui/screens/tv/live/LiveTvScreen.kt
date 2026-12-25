@@ -1927,7 +1927,17 @@ fun LiveTvScreen(
                         indication = null
                     ) { hudPokeSignal++ },
             ) {
-                com.arflix.tv.backlight.BacklitPlayerView(exoPlayer, Modifier.fillMaxSize())
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        androidx.media3.ui.PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = false
+                            setKeepContentOnPlayerReset(true)
+                        }
+                    },
+                    update = { it.player = exoPlayer },
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 if (isFullScreen) {
                     FullscreenHud(

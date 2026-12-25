@@ -1,36 +1,14 @@
 package com.arflix.tv.backlight
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.os.Build
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.SystemClock
-import android.view.PixelCopy
-import android.view.SurfaceView
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.Player
-import androidx.media3.ui.PlayerView
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -38,10 +16,11 @@ import kotlin.math.roundToInt
 /**
  * TV backlight follows the picture (Joe, 2026-12-24: WLED strip behind the living-room LG).
  *
- * While Xadarr's own player is playing, ~30 times a second: copy the video surface into a tiny
- * bitmap (PixelCopy), average the left / top / right edges, and send one colour per LED to WLED
- * over DDP (UDP 4048). Paused, stopped or left the player = stop sending; WLED drops out of
- * realtime mode by itself after its timeout and Home Assistant's colour comes back.
+ * v2.81 (Joe: "should match even my launcher"): the whole screen, not just Xadarr's player.
+ * BacklightService mirrors the screen into a 96x54 image (MediaProjection) ~30 times a second,
+ * averages the left / top / right edges and sends one colour per LED to WLED over DDP (UDP 4048).
+ * Screen off = stop sending; WLED drops out of realtime by itself and Home Assistant's colour
+ * comes back. Protected video (Prime, Netflix) captures as black, so the strip goes dark then.
  *
  * Strip layout assumed: starts bottom-left, up the left side, across the top, down the right
  * side, no bottom edge. Sides are split by a 16:9 screen's proportions.
@@ -97,105 +76,24 @@ object BacklightSettings {
     }
 }
 
-/** Live TV's video view, with the backlight attached (its own composable: LiveTvScreen must stay small). */
-@Composable
-fun BacklitPlayerView(player: Player?, modifier: Modifier = Modifier) {
-    val target = remember { BacklightTarget() }
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                useController = false
-                setKeepContentOnPlayerReset(true)
-                target.view = this
-            }
-        },
-        update = { it.player = player },
-        modifier = modifier,
-    )
-    BacklightSync(player, target)
-}
-
-@Stable
-class BacklightTarget {
-    var view by mutableStateOf<PlayerView?>(null)
-}
-
-@Composable
-fun BacklightSync(player: Player?, target: BacklightTarget) {
-    val ctx = LocalContext.current
-    remember { BacklightSettings.load(ctx) }
-    val view = target.view
-    if (!BacklightSettings.enabled || BacklightSettings.host.isBlank() || player == null || view == null) return
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-    var playing by remember(player) { mutableStateOf(player.isPlaying) }
-    DisposableEffect(player) {
-        val l = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-        }
-        player.addListener(l)
-        playing = player.isPlaying
-        onDispose { player.removeListener(l) }
-    }
-    if (!playing) return
-    val host = BacklightSettings.host
-    val leds = BacklightSettings.ledCount
-    LaunchedEffect(view, host, leds) { runBacklight(view, host, leds) }
-}
-
-private const val W = 96
-private const val H = 54
-private const val FRAME_MS = 33L
-
-private suspend fun runBacklight(view: PlayerView, host: String, leds: Int) {
-    val thread = HandlerThread("xadarr-backlight").apply { start() }
-    val handler = Handler(thread.looper)
-    val sender = DdpSender(host)
-    // Not recycled on exit: a copy may still be in flight when the effect is cancelled.
-    val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
-    val edges = EdgeSampler(leds)
-    try {
-        while (kotlin.coroutines.coroutineContext.isActive) {
-            val t0 = SystemClock.uptimeMillis()
-            val sv = view.videoSurfaceView as? SurfaceView
-            if (sv != null && sv.width > 0 && sv.holder.surface?.isValid == true && copyFrame(sv, bmp, handler)) {
-                withContext(Dispatchers.IO) {
-                    edges.update(bmp)
-                    sender.send(edges.bytes)
-                }
-            }
-            delay((FRAME_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(5L))
-        }
-    } finally {
-        thread.quitSafely()
-        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { sender.close() }
-    }
-}
-
-@androidx.annotation.RequiresApi(Build.VERSION_CODES.N)
-private suspend fun copyFrame(sv: SurfaceView, bmp: Bitmap, handler: Handler): Boolean =
-    suspendCancellableCoroutine { cont ->
-        try {
-            PixelCopy.request(sv, bmp, { r -> if (cont.isActive) cont.resume(r == PixelCopy.SUCCESS) }, handler)
-        } catch (_: Throwable) {   // surface gone between the check and the call
-            if (cont.isActive) cont.resume(false)
-        }
-    }
+internal const val W = 96
+internal const val H = 54
 
 /**
  * Edge colours for a U-shaped strip: left (bottom->top), top (left->right), right (top->bottom).
  * Skips letterbox / pillarbox bars so a 2.39:1 movie lights the top from the picture, not the bar.
  */
-private class EdgeSampler(private val n: Int) {
+internal class EdgeSampler(private val n: Int) {
     private val nTop = (n * 16.0 / (16 + 9 + 9)).roundToInt().coerceIn(1, n - 2)
     private val nLeft = (n - nTop) / 2
     private val nRight = n - nTop - nLeft
-    private val px = IntArray(W * H)
+    private var px = IntArray(0)
     private val smooth = FloatArray(n * 3)
     val bytes = ByteArray(n * 3)
 
-    fun update(bmp: Bitmap) {
-        bmp.getPixels(px, 0, W, 0, 0, W, H)
+    /** [frame]: W x H pixels, 0xRRGGBB. */
+    fun update(frame: IntArray) {
+        px = frame
         val top = bar(rows = true, fromStart = true)
         val bottom = H - 1 - bar(rows = true, fromStart = false)
         val left = bar(rows = false, fromStart = true)
@@ -275,7 +173,7 @@ private class EdgeSampler(private val n: Int) {
 }
 
 /** WLED realtime over DDP (UDP 4048). RGB order; WLED reorders for the strip (GRB) itself. */
-private class DdpSender(private val host: String) {
+internal class DdpSender(private val host: String) {
     private var socket: DatagramSocket? = null
     private var addr: InetAddress? = null
     private var seq = 0
