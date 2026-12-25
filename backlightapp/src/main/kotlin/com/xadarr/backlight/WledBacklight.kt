@@ -1,11 +1,7 @@
-package com.arflix.tv.backlight
+package com.xadarr.backlight
 
 import android.content.Context
 import android.os.SystemClock
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -14,28 +10,28 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * TV backlight follows the picture (Joe, 2026-12-24: WLED strip behind the living-room LG).
+ * Xadarr Backlight: the WLED strip behind the TV follows the screen (Joe, 2026-12-24/25).
+ * Its own small app since 2026-12-25 (was inside Xadarr v2.80-2.81), installed only on the
+ * living-room Shield, so no other device ever drives the strip and changes build in a minute.
  *
- * v2.81 (Joe: "should match even my launcher"): the whole screen, not just Xadarr's player.
- * BacklightService mirrors the screen into a 96x54 image (MediaProjection) ~30 times a second,
- * averages the left / top / right edges and sends one colour per LED to WLED over DDP (UDP 4048).
- * Screen off = stop sending; WLED drops out of realtime by itself and Home Assistant's colour
- * comes back. Protected video (Prime, Netflix) captures as black, so the strip goes dark then.
+ * BacklightService mirrors the whole screen into a small image (MediaProjection) ~30 times a
+ * second, averages the left / top / right edges and sends one colour per LED to WLED over DDP
+ * (UDP 4048). Screen off = stop sending; WLED drops out of realtime by itself and Home
+ * Assistant's colour comes back. Protected video (Prime, Netflix) captures as black.
  *
  * Strip layout assumed: starts bottom-left, up the left side, across the top, down the right
  * side, no bottom edge. Sides are split by a 16:9 screen's proportions.
- *
- * Per device ONLY: kept in its own SharedPreferences file, never in the settings DataStore, so
- * the cloud/LAN sync snapshot can't carry it to other TVs or phones. Off and blank by default;
- * nothing looks for a strip on its own.
+ * Off and blank until set; nothing looks for a strip on its own.
  */
 object BacklightSettings {
     private const val PREFS = "xadarr_backlight_local"
     const val DEFAULT_LEDS = 213
 
-    var enabled by mutableStateOf(false); private set
-    var host by mutableStateOf(""); private set
-    var ledCount by mutableIntStateOf(DEFAULT_LEDS); private set
+    @Volatile var enabled = false; private set
+    @Volatile var host = ""; private set
+    @Volatile var ledCount = DEFAULT_LEDS; private set
+    /** Strip wired the other way round: starts bottom-right, up the right, across, down the left. */
+    @Volatile var reversed = false; private set
     private var loaded = false
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -46,6 +42,7 @@ object BacklightSettings {
         enabled = p.getBoolean("enabled", false)
         host = p.getString("host", "") ?: ""
         ledCount = p.getInt("leds", DEFAULT_LEDS)
+        reversed = p.getBoolean("reversed", false)
         loaded = true
     }
 
@@ -69,6 +66,11 @@ object BacklightSettings {
         return true
     }
 
+    fun setReversed(ctx: Context, on: Boolean) {
+        load(ctx); reversed = on
+        prefs(ctx).edit().putBoolean("reversed", on).apply()
+    }
+
     fun summary(): String = when {
         !enabled -> "Off"
         host.isBlank() -> "On · no address"
@@ -76,8 +78,10 @@ object BacklightSettings {
     }
 }
 
-internal const val W = 96
-internal const val H = 54
+// 384x216: big enough that each LED averages 100+ pixels. At 96x54 the GPU's downscale picked a
+// few raw pixels per LED and film grain made the strip flicker (Joe, Project Hail Mary, 2026-12-25).
+internal const val W = 384
+internal const val H = 216
 
 /**
  * Edge colours for a U-shaped strip: left (bottom->top), top (left->right), right (top->bottom).
@@ -87,17 +91,55 @@ internal class EdgeSampler(private val n: Int) {
     private val nTop = (n * 16.0 / (16 + 9 + 9)).roundToInt().coerceIn(1, n - 2)
     private val nLeft = (n - nTop) / 2
     private val nRight = n - nTop - nLeft
+    private val oriented = ByteArray(n * 3)
+
+    /** What goes on the wire: [bytes] in the strip's own order. */
+    fun output(reversed: Boolean): ByteArray {
+        if (!reversed) return bytes
+        for (i in 0 until n) {
+            val a = i * 3; val b = (n - 1 - i) * 3
+            oriented[a] = bytes[b]; oriented[a + 1] = bytes[b + 1]; oriented[a + 2] = bytes[b + 2]
+        }
+        return oriented
+    }
+
+    /** Left red, top green, right blue (as the screen sees them), first LED of the strip white. */
+    fun testPattern(reversed: Boolean): ByteArray {
+        val t = ByteArray(n * 3)
+        for (i in 0 until n) {
+            val c = when { i < nLeft -> 0; i < nLeft + nTop -> 1; else -> 2 }
+            t[i * 3 + c] = 0xC0.toByte()
+        }
+        val out = if (reversed) ByteArray(n * 3).also { r ->
+            for (i in 0 until n) System.arraycopy(t, (n - 1 - i) * 3, r, i * 3, 3)
+        } else t
+        out[0] = 0xFF.toByte(); out[1] = 0xFF.toByte(); out[2] = 0xFF.toByte()
+        return out
+    }
     private var px = IntArray(0)
+    private val bars = Array(4) { Steady() }
+
+    private class Steady {
+        var value = 0; private var cand = 0; private var count = 0
+        fun settle(v: Int): Int {
+            if (kotlin.math.abs(v - value) <= 2) { count = 0; return value }
+            if (kotlin.math.abs(v - cand) <= 2) count++ else { cand = v; count = 1 }
+            if (count >= 30) { value = cand; count = 0 }
+            return value
+        }
+    }
     private val smooth = FloatArray(n * 3)
     val bytes = ByteArray(n * 3)
 
     /** [frame]: W x H pixels, 0xRRGGBB. */
     fun update(frame: IntArray) {
         px = frame
-        val top = bar(rows = true, fromStart = true)
-        val bottom = H - 1 - bar(rows = true, fromStart = false)
-        val left = bar(rows = false, fromStart = true)
-        val right = W - 1 - bar(rows = false, fromStart = false)
+        // Black bars move only after holding ~1 s: in dark scenes the detection flips frame to
+        // frame, and the sampled band jumping with it flickered the strip.
+        val top = bars[0].settle(bar(rows = true, fromStart = true))
+        val bottom = H - 1 - bars[1].settle(bar(rows = true, fromStart = false))
+        val left = bars[2].settle(bar(rows = false, fromStart = true))
+        val right = W - 1 - bars[3].settle(bar(rows = false, fromStart = false))
         if (bottom - top < 8 || right - left < 8) { fill(0, n, 0, 0, 0); return }
         val dx = max(3, (right - left + 1) / 16)   // sample depth into the picture
         val dy = max(3, (bottom - top + 1) / 9)
@@ -160,12 +202,13 @@ internal class EdgeSampler(private val n: Int) {
 
     private fun fill(from: Int, to: Int, r: Int, g: Int, b: Int) { for (i in from until to) blend(i, r, g, b) }
 
-    /** Light smoothing: ~60 ms to settle at 30 fps, so cuts still feel instant but nothing flickers. */
+    /** Smoothing: ~0.1 s to settle at 30 fps; cuts still feel instant, grain doesn't flicker. */
+    private val K = 0.3f
     private fun blend(led: Int, r: Int, g: Int, b: Int) {
         val o = led * 3
-        smooth[o] += (r - smooth[o]) * 0.5f
-        smooth[o + 1] += (g - smooth[o + 1]) * 0.5f
-        smooth[o + 2] += (b - smooth[o + 2]) * 0.5f
+        smooth[o] += (r - smooth[o]) * K
+        smooth[o + 1] += (g - smooth[o + 1]) * K
+        smooth[o + 2] += (b - smooth[o + 2]) * K
         bytes[o] = smooth[o].roundToInt().coerceIn(0, 255).toByte()
         bytes[o + 1] = smooth[o + 1].roundToInt().coerceIn(0, 255).toByte()
         bytes[o + 2] = smooth[o + 2].roundToInt().coerceIn(0, 255).toByte()

@@ -7,10 +7,6 @@
     <!-- Permissions -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Granted by hand over adb on the backlight Shield only: lets the backlight restart after a reboot. -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- NSD multicast required for LAN device discovery -->
@@ -246,25 +242,6 @@
             android:name="com.arflix.tv.music.PhoneSpeakerService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
-        <!-- TV backlight (backlight/): whole-screen edges -> WLED. Per device, off unless set on that device. -->
-        <service
-            android:name="com.arflix.tv.backlight.BacklightService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-        <activity
-            android:name="com.arflix.tv.backlight.BacklightConsentActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:noHistory="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <receiver
-            android:name="com.arflix.tv.backlight.BacklightBootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
         <!-- House 3D (ui/house): HA's NeonPlan 3D panel as the TV's screen saver, plus a preview screen. -->
         <service
             android:name="com.arflix.tv.ui.house.House3dDream"

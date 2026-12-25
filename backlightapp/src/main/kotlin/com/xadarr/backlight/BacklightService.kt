@@ -1,4 +1,4 @@
-package com.arflix.tv.backlight
+package com.xadarr.backlight
 
 import android.app.Activity
 import android.app.Notification
@@ -22,7 +22,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
-import com.arflix.tv.R
+import com.xadarr.backlight.R
 
 /** Start / stop the whole-screen backlight. Only ever runs where this device's own setting says so. */
 object BacklightCapture {
@@ -103,9 +103,11 @@ class BacklightBootReceiver : BroadcastReceiver() {
 class BacklightService : Service() {
     companion object {
         @Volatile var running = false
+        /** Show the test pattern instead of the screen until this uptime. */
+        @Volatile var testUntil = 0L
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
-        const val ACTION_RELOAD = "com.arflix.tv.backlight.RELOAD"
+        const val ACTION_RELOAD = "com.xadarr.backlight.RELOAD"
         private const val CHANNEL = "backlight"
         private const val NOTIF_ID = 4048
         private const val FRAME_MS = 33L
@@ -119,6 +121,7 @@ class BacklightService : Service() {
     @Volatile private var sender: DdpSender? = null
     @Volatile private var edges: EdgeSampler? = null
     private val frame = IntArray(W * H)
+    private var raw = ByteArray(W * H * 4)
     private var haveFrame = false
     @Volatile private var screenOn = true
 
@@ -181,7 +184,9 @@ class BacklightService : Service() {
                 val e = edges
                 // A still screen (launcher, paused) gives no new image: resend the last colours
                 // anyway, or WLED times out of realtime and flips back to its own colour.
-                if (haveFrame && e != null) sender?.send(e.bytes)
+                val rev = BacklightSettings.reversed
+                if (e != null && SystemClock.uptimeMillis() < testUntil) sender?.send(e.testPattern(rev))
+                else if (haveFrame && e != null) sender?.send(e.output(rev))
             }
             h.postDelayed(this, (FRAME_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(5L))
         }
@@ -196,13 +201,16 @@ class BacklightService : Service() {
             val rs = plane.rowStride
             val w = minOf(W, img.width)
             val h = minOf(H, img.height)
+            buf.rewind()
+            if (raw.size < buf.remaining()) raw = ByteArray(buf.remaining())   // row padding
+            val n = buf.remaining()
+            buf.get(raw, 0, n)                      // one bulk copy, not 250k single reads
             for (y in 0 until h) {
                 var o = y * rs
+                if (o + (w - 1) * ps + 2 >= n) break
                 for (x in 0 until w) {
-                    val r = buf.get(o).toInt() and 0xFF
-                    val g = buf.get(o + 1).toInt() and 0xFF
-                    val b = buf.get(o + 2).toInt() and 0xFF
-                    frame[y * W + x] = (r shl 16) or (g shl 8) or b
+                    frame[y * W + x] = ((raw[o].toInt() and 0xFF) shl 16) or
+                        ((raw[o + 1].toInt() and 0xFF) shl 8) or (raw[o + 2].toInt() and 0xFF)
                     o += ps
                 }
             }
@@ -219,7 +227,7 @@ class BacklightService : Service() {
             nm?.createNotificationChannel(NotificationChannel(CHANNEL, "TV backlight", NotificationManager.IMPORTANCE_MIN))
         }
         val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this))
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("TV backlight")
             .setContentText("Strip follows the screen")
             .setOngoing(true)

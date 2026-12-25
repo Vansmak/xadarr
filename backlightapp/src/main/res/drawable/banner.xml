@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV launcher banner (320x180): a screen with a glow around three sides. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#FF0B1220" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#FFE07A3C" android:pathData="M92,40h136v8h-136z" />
+    <path android:fillColor="#FF4F7FB0" android:pathData="M84,40h8v100h-8z" />
+    <path android:fillColor="#FF5BC08A" android:pathData="M228,40h8v100h-8z" />
+    <path android:fillColor="#FF1B2A44" android:pathData="M100,56h120v76h-120z" />
+</vector>
