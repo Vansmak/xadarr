@@ -286,7 +286,7 @@ private fun tvGeneralRowsForSection(section: String): List<Int> {
     return when (section) {
         "language" -> listOf(0, 3)
         "subtitles" -> listOf(1, 2, 4, 5, 6, 7, 8, 9)
-        "playback" -> listOf(10, 11, 12, 13, 14, 34, 15, 27, 43, 44)
+        "playback" -> listOf(10, 11, 12, 13, 14, 34, 15, 27, 43, 44, 47, 48, 49)
         "appearance" -> listOf(28, 46, 17, 18, 20, 21, 24, 23, 22, 36, 41, 42)
         "profiles" -> listOf(19)
         "android_settings" -> listOf(37)
@@ -479,6 +479,8 @@ fun SettingsScreen(
     var showEpiseerrUrlDialog by remember { mutableStateOf(false) }
     var showNeolinkUrlDialog by remember { mutableStateOf(false) }
     var showDeviceNameDialog by remember { mutableStateOf(false) }
+    var showBacklightHostDialog by remember { mutableStateOf(false) }
+    var showBacklightLedsDialog by remember { mutableStateOf(false) }
     var showHaUrlDialog by remember { mutableStateOf(false) }
     var showHaTokenDialog by remember { mutableStateOf(false) }
     var showMaUrlDialog by remember { mutableStateOf(false) }
@@ -762,6 +764,8 @@ fun SettingsScreen(
         showEpiseerrUrlDialog ||
         showNeolinkUrlDialog ||
         showDeviceNameDialog ||
+        showBacklightHostDialog ||
+        showBacklightLedsDialog ||
         showHaUrlDialog ||
         showHaTokenDialog ||
         showMaUrlDialog ||
@@ -987,6 +991,9 @@ fun SettingsScreen(
                                                 39 -> viewModel.setLanSyncMaster(!uiState.lanSyncMaster)
                                                 40 -> showWatchlistApiPortDialog = true
                                                 45 -> showDeviceNameDialog = true
+                                                47 -> com.arflix.tv.backlight.BacklightSettings.setEnabled(context, !com.arflix.tv.backlight.BacklightSettings.enabled)
+                                                48 -> showBacklightHostDialog = true
+                                                49 -> showBacklightLedsDialog = true
                                                 37 -> context.startActivity(
                                                     android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
                                                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1494,6 +1501,8 @@ fun SettingsScreen(
                             onTogglePlayLivetvViaTivimate = { viewModel.setPlayLivetvViaTivimate(!uiState.playLivetvViaTivimate) },
                             deviceName = uiState.deviceName,
                             onDeviceNameClick = { showDeviceNameDialog = true },
+                            onBacklightHostClick = { showBacklightHostDialog = true },
+                            onBacklightLedsClick = { showBacklightLedsDialog = true },
                         )
                         if (showCustomUserAgentDialog) {
                             CustomUserAgentDialog(
@@ -1749,6 +1758,30 @@ fun SettingsScreen(
                     showNeolinkUrlDialog = false
                 },
                 onDismiss = { showNeolinkUrlDialog = false }
+            )
+        }
+
+        if (showBacklightHostDialog) {
+            ApiKeyDialog(
+                title = "Backlight (WLED) address",
+                currentValue = com.arflix.tv.backlight.BacklightSettings.host,
+                onSave = {
+                    com.arflix.tv.backlight.BacklightSettings.setHost(context, it)
+                    showBacklightHostDialog = false
+                },
+                onDismiss = { showBacklightHostDialog = false }
+            )
+        }
+
+        if (showBacklightLedsDialog) {
+            ApiKeyDialog(
+                title = "Backlight LED count",
+                currentValue = com.arflix.tv.backlight.BacklightSettings.ledCount.toString(),
+                onSave = {
+                    com.arflix.tv.backlight.BacklightSettings.setLedCount(context, it)
+                    showBacklightLedsDialog = false
+                },
+                onDismiss = { showBacklightLedsDialog = false }
             )
         }
 
@@ -5417,7 +5450,10 @@ private fun TvGeneralSettingsRows(
     onTogglePlayLivetvViaTivimate: () -> Unit = {},
     deviceName: String = "",
     onDeviceNameClick: () -> Unit = {},
+    onBacklightHostClick: () -> Unit = {},
+    onBacklightLedsClick: () -> Unit = {},
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column {
         tvGeneralRowsForSection(section).forEachIndexed { localIndex, rowId ->
             if (localIndex > 0) Spacer(modifier = Modifier.height(10.dp))
@@ -5543,6 +5579,12 @@ private fun TvGeneralSettingsRows(
                 }
                 39 -> SettingsRow(Icons.Default.CloudSync, "LAN Sync Master", "This device always wins. Without a master, last change wins.", if (lanSyncMaster) "Master" else "Off", focusedIndex == localIndex, onToggleLanSyncMaster, Modifier.settingsFocusSlot(localIndex))
                 40 -> SettingsRow(Icons.Default.Settings, "Local Server Port", "Port for the local API server — used by xadarr-server and LAN sync peers", watchlistApiPort.toString(), focusedIndex == localIndex, onLanSyncPortClick, Modifier.settingsFocusSlot(localIndex))
+                47 -> {
+                    androidx.compose.runtime.remember { com.arflix.tv.backlight.BacklightSettings.load(context) }
+                    SettingsRow(Icons.Default.Palette, "TV Backlight Sync", "WLED strip follows the picture while Xadarr plays. This device only, never synced", com.arflix.tv.backlight.BacklightSettings.summary(), focusedIndex == localIndex, { com.arflix.tv.backlight.BacklightSettings.setEnabled(context, !com.arflix.tv.backlight.BacklightSettings.enabled) }, Modifier.settingsFocusSlot(localIndex))
+                }
+                48 -> SettingsRow(Icons.Default.Language, "Backlight Address", "WLED IP address, e.g. 192.168.1.50", com.arflix.tv.backlight.BacklightSettings.host.ifBlank { "Not set" }, focusedIndex == localIndex, onBacklightHostClick, Modifier.settingsFocusSlot(localIndex))
+                49 -> SettingsRow(Icons.Default.Settings, "Backlight LEDs", "LEDs on the strip: up the left, across the top, down the right", com.arflix.tv.backlight.BacklightSettings.ledCount.toString(), focusedIndex == localIndex, onBacklightLedsClick, Modifier.settingsFocusSlot(localIndex))
                 45 -> SettingsRow(Icons.Default.PermDeviceInformation, "Device Name", "Shown to other Xadarr devices picking a Remote Mode target", deviceName, focusedIndex == localIndex, onDeviceNameClick, Modifier.settingsFocusSlot(localIndex))
                 43 -> SettingsRow(
                     icon = Icons.Default.PlayArrow,
