@@ -32,7 +32,7 @@ sealed class RemoteCommand {
     data class Seek(val seconds: Int) : RemoteCommand()
     /** Voice "subtitles on/off" in the VOD player. */
     data class Subtitles(val on: Boolean) : RemoteCommand()
-    /** Voice "open the guide / music / home": guide, music or home (the TV's own launcher). */
+    /** Voice/phone "open the guide / favourites / recents / music / home". */
     data class Open(val screen: String) : RemoteCommand()
 }
 
@@ -54,8 +54,11 @@ class RemoteCommandBus @Inject constructor() {
     private val _incoming = MutableSharedFlow<RemoteCommand>(extraBufferCapacity = 4)
     val incoming: SharedFlow<RemoteCommand> = _incoming
 
-    /** Set with Open("guide") while Live TV isn't on screen yet; LiveTvScreen opens the guide once it is. */
-    @Volatile var pendingOpenGuide = false
+    /**
+     * Set with Open("guide"/"favorites"/"recents") so LiveTvScreen opens the guide even if it isn't
+     * on screen yet: "" = the guide as it was, else the category id to show ("fav", "recent").
+     */
+    @Volatile var pendingGuideCategory: String? = null
 
     /** What Live TV is showing right now (null when not on Live TV), for voice "this game" / "what's on". */
     data class LiveNow(val channelId: String, val number: String, val name: String, val group: String, val program: String?)

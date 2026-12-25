@@ -174,6 +174,10 @@ class WebAppServer @Inject constructor(
                         else -> json(JSONObject().put("mode", "none"))
                     }
                 }
+                method == NanoHTTPD.Method.GET && uri == "/api/remote/favorites" ->
+                    runBlocking { handleRemoteChannelList(favorites = true) }
+                method == NanoHTTPD.Method.GET && uri == "/api/remote/recents" ->
+                    runBlocking { handleRemoteChannelList(favorites = false) }
                 method == NanoHTTPD.Method.POST && uri == "/api/remote/pip" -> {
                     remoteCommandBus.emit(RemoteCommand.Pip)
                     json(JSONObject().put("status", "ok"))
@@ -536,6 +540,34 @@ class WebAppServer @Inject constructor(
         return json(JSONObject().put("status", "ok"))
     }
 
+    /**
+     * Phone dashboard tiles: {"channels":[{name, number, group}]}, number = the Dispatcharr channel
+     * number tune-channel takes. Favourites in guide order; recents newest first (this TV's own).
+     */
+    private suspend fun handleRemoteChannelList(favorites: Boolean): NanoHTTPD.Response {
+        val snap = iptvRepository.getMemoryCachedSnapshot() ?: iptvRepository.getCachedSnapshotOrNull()
+        val byId = snap?.channels?.associateBy { it.id }.orEmpty()
+        val byName = snap?.channels?.groupBy { it.name.trim().lowercase() }.orEmpty()
+        val picked: List<com.arflix.tv.data.model.IptvChannel> = if (favorites) {
+            iptvRepository.observeFavoriteChannels().first().mapNotNull { byId[it] }
+        } else {
+            val prefs = context.getSharedPreferences("live_recents", Context.MODE_PRIVATE)
+            val arr = runCatching { JSONArray(prefs.getString("list", "[]")) }.getOrDefault(JSONArray())
+            (arr.length() - 1 downTo 0).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val name = o.optString("name").trim().lowercase()
+                byId[o.optString("id")]?.takeIf { name.isEmpty() || it.name.trim().lowercase() == name }
+                    ?: byName[name]?.firstOrNull()
+            }.distinctBy { it.id }
+        }
+        val out = JSONArray()
+        picked.forEach { ch ->
+            val number = ch.chno ?: return@forEach   // no number = tune-channel couldn't take it
+            out.put(JSONObject().put("name", ch.name).put("number", number).put("group", ch.group))
+        }
+        return json(JSONObject().put("channels", out))
+    }
+
     private fun remoteBody(session: NanoHTTPD.IHTTPSession): JSONObject? {
         val bodyMap = HashMap<String, String>()
         runCatching { session.parseBody(bodyMap) }
@@ -560,13 +592,15 @@ class WebAppServer @Inject constructor(
         return json(JSONObject().put("status", "ok"))
     }
 
-    /** {"screen": "guide" | "music" | "home"}. */
+    /** {"screen": "guide" | "favorites" | "recents" | "music" | "home"}. */
     private fun handleRemoteOpen(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val screen = remoteBody(session)?.optString("screen")?.trim()?.lowercase().orEmpty()
-        if (screen !in setOf("guide", "music", "home")) {
-            return json(JSONObject().put("status", "error").put("message", "screen must be guide, music or home"))
+        val guideCategory = mapOf("guide" to "", "favorites" to "fav", "recents" to "recent")
+        if (screen !in guideCategory && screen !in setOf("music", "home")) {
+            return json(JSONObject().put("status", "error").put("message", "screen must be guide, favorites, recents, music or home"))
         }
-        if (screen == "guide") remoteCommandBus.pendingOpenGuide = true   // before emit: LiveTvScreen may read it first
+        // Before emit: LiveTvScreen may read it first.
+        guideCategory[screen]?.let { remoteCommandBus.pendingGuideCategory = it }
         remoteCommandBus.emit(RemoteCommand.Open(screen))
         return json(JSONObject().put("status", "ok"))
     }

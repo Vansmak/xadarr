@@ -245,9 +245,9 @@ class TvViewModel @Inject constructor(
         remoteCommandBus.liveNow = com.arflix.tv.data.repository.RemoteCommandBus.LiveNow(channelId, ch.chno ?: channelId, ch.name, ch.group, now?.title)
     }
 
-    /** True once per voice "open the guide" (see RemoteCommandBus.pendingOpenGuide). */
-    fun takePendingOpenGuide(): Boolean =
-        remoteCommandBus.pendingOpenGuide.also { remoteCommandBus.pendingOpenGuide = false }
+    /** Once per voice/phone "open the guide": "" = as it was, else a category id (RemoteCommandBus.pendingGuideCategory). */
+    fun takePendingGuideCategory(): String? =
+        remoteCommandBus.pendingGuideCategory.also { remoteCommandBus.pendingGuideCategory = null }
 
     val pinnedProviderChannels: StateFlow<List<RawProviderStream>> =
         pinnedProviderChannelsRepository.observePinned()

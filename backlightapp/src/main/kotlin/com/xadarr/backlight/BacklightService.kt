@@ -190,8 +190,11 @@ class BacklightService : Service() {
         }
     }
 
+    // TV on = strip on, whoever turned it off (Joe, 2026-12-25: it stayed off after something else
+    // switched it off). Except while HA's music mode holds the strip (live override).
     private fun wakeStrip() = stateExec.execute {
-        if (wePutToSleep.getBoolean("we_turned_off", false) && postOn(true)) {
+        checkStripOnNow()
+        if (!musicMode && (stripOn || postOn(true))) {
             stripOn = true
             wePutToSleep.edit().putBoolean("we_turned_off", false).apply()
         }
@@ -233,6 +236,7 @@ class BacklightService : Service() {
         })
         running = true
         screenOn = getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+        if (screenOn) wakeStrip()   // started with the TV already on (boot, app update)
         if (screenOn) wakeStrip()   // started after a reboot with the strip still put to sleep by us
         h.post { configure(); h.post(tick) }
         return START_NOT_STICKY

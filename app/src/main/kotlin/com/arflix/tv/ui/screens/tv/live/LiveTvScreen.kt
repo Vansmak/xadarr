@@ -351,6 +351,7 @@ fun LiveTvScreen(
         state.tvSession.lastChannelId.takeIf { it.isNotBlank() && it !in seeded }?.let { seeded.add(it) }
         // Anything played before the list loaded stays newest.
         recents.value.forEach { seeded.remove(it); seeded.add(it) }
+        while (seeded.size > RECENTS_MAX) seeded.remove(seeded.first())
         recents.value = seeded
         seededRecentSessionChannel = true
     }
@@ -1046,6 +1047,12 @@ fun LiveTvScreen(
         focusChannelList(id ?: focusedChannelId)
     }
 
+    /** Voice/phone: open the guide, on [categoryId] ("fav", "recent") if given. */
+    fun openGuideFromRemote(categoryId: String) {
+        exitFullScreenPlayback()
+        if (categoryId.isNotEmpty()) selectedCategoryId = categoryId   // after: exit may pick the playing channel's group
+    }
+
     // Remote Mode — when a target is set, channel selection dispatches to that device
     // instead of tuning locally. Returns true if the tap was handled remotely (caller should
     // do nothing else); false means proceed with normal local tuning.
@@ -1169,7 +1176,7 @@ fun LiveTvScreen(
     DisposableEffect(viewModel) { onDispose { viewModel.publishLiveNow(null) } }
     LaunchedEffect(viewModel) {   // voice "open the guide" sent from another screen
         delay(1500)
-        if (viewModel.takePendingOpenGuide()) exitFullScreenPlayback()
+        viewModel.takePendingGuideCategory()?.let { openGuideFromRemote(it) }
     }
     LaunchedEffect(viewModel) {
         viewModel.incomingRemoteCommands.collect { command ->
@@ -1199,7 +1206,7 @@ fun LiveTvScreen(
                     guideMessage = "Surf anywhere. This channel stays in the corner. Say \"go back\" to return."
                 }
                 is com.arflix.tv.data.repository.RemoteCommand.Open ->
-                    if (command.screen == "guide" && viewModel.takePendingOpenGuide()) exitFullScreenPlayback()
+                    viewModel.takePendingGuideCategory()?.let { openGuideFromRemote(it) }
                 is com.arflix.tv.data.repository.RemoteCommand.TypeText -> {
                     remoteSearchQuery = command.text
                     searchOpen = true
@@ -1337,13 +1344,7 @@ fun LiveTvScreen(
         )
         exoPlayer.prepare()
         exoPlayer.play()
-        // Persist "recent" as soon as playback starts.
         playingChannelId?.let { id ->
-            val set = LinkedHashSet(recents.value)
-            set.remove(id); set.add(id)
-            while (set.size > 40) set.remove(set.first())
-            recents.value = set
-            if (seededRecentSessionChannel) viewModel.saveRecentChannels(set)
             viewModel.rememberTvSession(
                 lastChannelId = id,
                 lastGroupName = selectedCategoryId,
@@ -1359,6 +1360,16 @@ fun LiveTvScreen(
                 channelName = playingChannel?.name.orEmpty(),
                 programTitle = currentNowNext?.now?.title.orEmpty(),
             )
+        }
+        // Recents: only channels actually watched for 20 s (flipping past one doesn't count), last
+        // RECENTS_MAX (Joe, 2026-12-25: "the last 5"). Changing channel cancels this effect.
+        delay(20_000)
+        playingChannelId?.let { id ->
+            val set = LinkedHashSet(recents.value)
+            set.remove(id); set.add(id)
+            while (set.size > RECENTS_MAX) set.remove(set.first())
+            recents.value = set
+            if (seededRecentSessionChannel) viewModel.saveRecentChannels(set)
         }
     }
 
@@ -3374,6 +3385,9 @@ fun com.arflix.tv.data.repository.ShowGuideEntry.toIptvNowNext(clockMillis: Long
     }
     return IptvNowNext(now = nowProgram, next = nextProgram)
 }
+
+/** Recent channels kept per device (guide "Recent", hold-OK grid, phone dashboard). */
+const val RECENTS_MAX = 5
 
 data class EnrichedChannels(
     val all: List<EnrichedChannel>,
