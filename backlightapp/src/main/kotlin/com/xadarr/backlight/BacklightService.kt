@@ -129,9 +129,11 @@ class BacklightService : Service() {
     private var lastStateCheck = 0L
     private val stateExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    private fun checkStripOn() {
+    private fun checkStripOn() = stateExec.execute { checkStripOnNow() }
+
+    private fun checkStripOnNow() {
         val host = BacklightSettings.host
-        stateExec.execute {
+        run {
             runCatching {
                 val c = java.net.URL("http://$host/json/state").openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 1500; c.readTimeout = 1500
@@ -143,7 +145,41 @@ class BacklightService : Service() {
     }
 
     private val screenRx = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { screenOn = i.action != Intent.ACTION_SCREEN_OFF }
+        override fun onReceive(c: Context, i: Intent) {
+            screenOn = i.action != Intent.ACTION_SCREEN_OFF
+            if (screenOn) wakeStrip() else sleepStrip()
+        }
+    }
+
+    // TV off = strip off (Joe, 2026-12-25: "turned off but led is still on"). Back on when the
+    // Shield wakes, but only if we were the ones who switched it off: a strip he turned off
+    // himself (Home Assistant / Family Room switch) stays off.
+    private val wePutToSleep get() = getSharedPreferences("xadarr_backlight_local", MODE_PRIVATE)
+
+    private fun postOn(on: Boolean): Boolean = runCatching {
+        val c = java.net.URL("http://${BacklightSettings.host}/json/state").openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 2000; c.readTimeout = 2000
+        c.requestMethod = "POST"; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write("{\"on\":$on}".toByteArray()) }
+        val ok = c.responseCode in 200..299
+        c.disconnect()
+        ok
+    }.getOrDefault(false)
+
+    private fun sleepStrip() = stateExec.execute {
+        checkStripOnNow()
+        if (stripOn && postOn(false)) {
+            stripOn = false
+            wePutToSleep.edit().putBoolean("we_turned_off", true).apply()
+        }
+    }
+
+    private fun wakeStrip() = stateExec.execute {
+        if (wePutToSleep.getBoolean("we_turned_off", false) && postOn(true)) {
+            stripOn = true
+            wePutToSleep.edit().putBoolean("we_turned_off", false).apply()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -181,6 +217,8 @@ class BacklightService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
         })
         running = true
+        screenOn = getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+        if (screenOn) wakeStrip()   // started after a reboot with the strip still put to sleep by us
         h.post { configure(); h.post(tick) }
         return START_NOT_STICKY
     }
