@@ -26,15 +26,16 @@ import com.arflix.tv.R
 
 /** Start / stop the whole-screen backlight. Only ever runs where this device's own setting says so. */
 object BacklightCapture {
-    private var lastAsk = 0L
+    /** When the consent screen last actually opened. A start Android blocked (e.g. from the
+     *  boot receiver before the background-start permission) doesn't count, so the next
+     *  app open still tries. */
+    @Volatile var consentOpenedAt = 0L
 
     /** Called on app start, at boot and when the setting is turned on: start if wanted and not running. */
     fun ensure(ctx: Context) {
         BacklightSettings.load(ctx)
         if (!BacklightSettings.enabled || BacklightSettings.host.isBlank() || BacklightService.running) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastAsk < 15_000) return   // the consent screen is already up / just answered
-        lastAsk = now
+        if (SystemClock.elapsedRealtime() - consentOpenedAt < 15_000) return   // it's up / just answered
         runCatching {
             ctx.startActivity(
                 Intent(ctx, BacklightConsentActivity::class.java)
@@ -56,7 +57,7 @@ object BacklightCapture {
 
     fun toggle(ctx: Context) {
         BacklightSettings.setEnabled(ctx, !BacklightSettings.enabled)
-        if (BacklightSettings.enabled) { lastAsk = 0L; ensure(ctx) } else stop(ctx)
+        if (BacklightSettings.enabled) { consentOpenedAt = 0L; ensure(ctx) } else stop(ctx)
     }
 }
 
@@ -67,6 +68,7 @@ object BacklightCapture {
 class BacklightConsentActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BacklightCapture.consentOpenedAt = SystemClock.elapsedRealtime()
         val mpm = getSystemService(MediaProjectionManager::class.java)
         if (mpm == null) { finish(); return }
         @Suppress("DEPRECATION")
