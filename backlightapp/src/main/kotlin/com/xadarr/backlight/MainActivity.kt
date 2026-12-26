@@ -95,6 +95,7 @@ class MainActivity : Activity() {
         i.getStringExtra("host")?.let { BacklightSettings.setHost(this, it) }
         if (i.hasExtra("leds")) BacklightSettings.setLedCount(this, i.getIntExtra("leds", BacklightSettings.ledCount).toString())
         if (i.hasExtra("reversed")) BacklightSettings.setReversed(this, i.getBooleanExtra("reversed", false))
+        if (i.hasExtra("darkCorners")) BacklightSettings.setDarkCorners(this, i.getBooleanExtra("darkCorners", false))
         i.getStringExtra("layout")?.let { BacklightSettings.setLayout(this, it) }
         if (i.hasExtra("shift")) BacklightSettings.setShift(this, i.getIntExtra("shift", 0))
         if (i.getBooleanExtra("test", false)) BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
