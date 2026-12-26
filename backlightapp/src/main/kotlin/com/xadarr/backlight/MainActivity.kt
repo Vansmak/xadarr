@@ -95,10 +95,11 @@ class MainActivity : Activity() {
         i.getStringExtra("host")?.let { BacklightSettings.setHost(this, it) }
         if (i.hasExtra("leds")) BacklightSettings.setLedCount(this, i.getIntExtra("leds", BacklightSettings.ledCount).toString())
         if (i.hasExtra("reversed")) BacklightSettings.setReversed(this, i.getBooleanExtra("reversed", false))
+        i.getStringExtra("layout")?.let { BacklightSettings.setLayout(this, it) }
         if (i.hasExtra("shift")) BacklightSettings.setShift(this, i.getIntExtra("shift", 0))
         if (i.getBooleanExtra("test", false)) BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
         if (i.hasExtra("enabled")) BacklightSettings.setEnabled(this, i.getBooleanExtra("enabled", false))
-        if (i.hasExtra("host") || i.hasExtra("leds")) BacklightCapture.reload(this)
+        if (i.hasExtra("host") || i.hasExtra("leds") || i.hasExtra("layout")) BacklightCapture.reload(this)
         if (!BacklightSettings.enabled) BacklightCapture.stop(this)
     }
 
@@ -118,7 +119,8 @@ class MainActivity : Activity() {
         }
         toggleBtn.text = if (BacklightSettings.enabled) "Turn off" else "Turn on"
         hostBtn.text = "Address: " + BacklightSettings.host.ifBlank { "not set" }
-        ledsBtn.text = "LEDs: ${BacklightSettings.ledCount}"
+        ledsBtn.text = "LEDs: ${BacklightSettings.ledCount}" +
+            (BacklightSettings.layout?.let { "  (left ${it[0]}, top ${it[2]}, right ${it[4]}, corners ${it[1]}/${it[3]})" } ?: "")
         reverseBtn.text = "Direction: " + if (BacklightSettings.reversed) "starts bottom-right" else "starts bottom-left"
         testBtn.text = "Show test pattern (15 s)"
         shiftBtn.text = "Corner shift: ${-BacklightSettings.shift}   ◀ ▶ slide · OK resets"

@@ -34,6 +34,9 @@ object BacklightSettings {
     @Volatile var reversed = false; private set
     /** LEDs to slide the picture counter-clockwise (left side down, top leftward); fixes corners that land late. */
     @Volatile var shift = 0; private set
+    /** Measured LEDs per stretch, clockwise from bottom-left: left, top-left corner, top, top-right corner,
+     *  right. Null = guess from a 16:9 screen. Joe counted 55 / 0 (wire gap) / 90 / ~3 folded / 59. */
+    @Volatile var layout: IntArray? = null; private set
     private var loaded = false
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -46,6 +49,7 @@ object BacklightSettings {
         ledCount = p.getInt("leds", DEFAULT_LEDS)
         reversed = p.getBoolean("reversed", false)
         shift = p.getInt("shift", 0)
+        layout = parseLayout(p.getString("layout", "") ?: "")
         loaded = true
     }
 
@@ -79,6 +83,16 @@ object BacklightSettings {
         prefs(ctx).edit().putInt("shift", shift).apply()
     }
 
+    fun parseLayout(v: String): IntArray? =
+        v.split(',').map { it.trim().toIntOrNull() ?: return null }.takeIf { it.size == 5 && it.all { n -> n >= 0 } && it.sum() >= 3 }
+            ?.toIntArray()
+
+    /** Blank clears it (back to the 16:9 guess). */
+    fun setLayout(ctx: Context, v: String) {
+        load(ctx); layout = parseLayout(v)
+        prefs(ctx).edit().putString("layout", layout?.joinToString(",") ?: "").apply()
+    }
+
     fun summary(): String = when {
         !enabled -> "Off"
         host.isBlank() -> "On · no address"
@@ -95,11 +109,15 @@ internal const val H = 216
  * Edge colours for a U-shaped strip: left (bottom->top), top (left->right), right (top->bottom).
  * Skips letterbox / pillarbox bars so a 2.39:1 movie lights the top from the picture, not the bar.
  */
-internal class EdgeSampler(private val n: Int) {
-    private val nTop = (n * 16.0 / (16 + 9 + 9)).roundToInt().coerceIn(1, n - 2)
-    private val nLeft = (n - nTop) / 2
-    private val nRight = n - nTop - nLeft
-    private val oriented = ByteArray(n * 3)
+internal class EdgeSampler(private val wire: Int, layout: IntArray? = null) {
+    /** LEDs that show the picture; the wire may be longer (extra LEDs at the strip's end stay dark). */
+    private val n = layout?.sum()?.coerceAtMost(wire) ?: wire
+    private val nTop = layout?.get(2) ?: (n * 16.0 / (16 + 9 + 9)).roundToInt().coerceIn(1, n - 2)
+    private val nLeft = layout?.get(0) ?: ((n - nTop) / 2)
+    private val nTL = layout?.get(1) ?: 0
+    private val nTR = layout?.get(3) ?: 0
+    private val nRight = n - nTop - nLeft - nTL - nTR
+    private val oriented = ByteArray(wire * 3)
 
     /** What goes on the wire: [bytes] in the strip's own order. */
     fun output(reversed: Boolean): ByteArray = orient(bytes, reversed)
@@ -107,7 +125,7 @@ internal class EdgeSampler(private val n: Int) {
     /** Logical (clockwise from bottom-left) colours -> strip order, slid by [BacklightSettings.shift]. */
     private fun orient(src: ByteArray, reversed: Boolean): ByteArray {
         val k = BacklightSettings.shift
-        if (!reversed && k == 0) return src
+        if (!reversed && k == 0 && n == wire) return src
         for (i in 0 until n) {
             val logical = if (reversed) n - 1 - i else i
             val b = (logical + k).coerceIn(0, n - 1) * 3
@@ -121,8 +139,11 @@ internal class EdgeSampler(private val n: Int) {
     fun testPattern(reversed: Boolean): ByteArray {
         val t = ByteArray(n * 3)
         for (i in 0 until n) {
-            val c = when { i < nLeft -> 0; i < nLeft + nTop -> 1; else -> 2 }
-            t[i * 3 + c] = 0xC0.toByte()
+            // Corner LEDs: top-left yellow, top-right cyan, so a fold shows up.
+            val a = nLeft; val b = a + nTL; val c = b + nTop; val d = c + nTR
+            val (r, g, bl) = when { i < a -> Triple(0xC0, 0, 0); i < b -> Triple(0xC0, 0xC0, 0)
+                i < c -> Triple(0, 0xC0, 0); i < d -> Triple(0, 0xC0, 0xC0); else -> Triple(0, 0, 0xC0) }
+            t[i * 3] = r.toByte(); t[i * 3 + 1] = g.toByte(); t[i * 3 + 2] = bl.toByte()
         }
         val out = orient(t, reversed).copyOf()
         out[0] = 0xFF.toByte(); out[1] = 0xFF.toByte(); out[2] = 0xFF.toByte()
@@ -166,11 +187,13 @@ internal class EdgeSampler(private val n: Int) {
             val y1 = bottom + 1 - (i * ch / nLeft)
             put(led++, left, left + dx, y0, y1, vertical = true)
         }
+        for (i in 0 until nTL) put(led++, left, left + dx, top.toFloat(), (top + dy).toFloat(), vertical = true)   // corner
         for (i in 0 until nTop) {                  // left -> right
             val x0 = left + i * cw / nTop
             val x1 = left + (i + 1) * cw / nTop
             put(led++, top, top + dy, x0, x1, vertical = false)
         }
+        for (i in 0 until nTR) put(led++, right - dx, right, top.toFloat(), (top + dy).toFloat(), vertical = true)
         for (i in 0 until nRight) {                // top -> bottom
             val y0 = top + i * ch / nRight
             val y1 = top + (i + 1) * ch / nRight

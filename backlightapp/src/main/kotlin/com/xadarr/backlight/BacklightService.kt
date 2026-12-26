@@ -245,7 +245,7 @@ class BacklightService : Service() {
     private fun configure() {
         sender?.close()
         sender = DdpSender(BacklightSettings.host)
-        edges = EdgeSampler(BacklightSettings.ledCount)
+        edges = EdgeSampler(BacklightSettings.ledCount, BacklightSettings.layout)
         haveFrame = false
     }
 
