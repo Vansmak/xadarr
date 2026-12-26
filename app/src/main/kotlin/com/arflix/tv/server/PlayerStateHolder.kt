@@ -18,7 +18,8 @@ class PlayerStateHolder @Inject constructor() {
         val positionMs: Long = 0,
         val durationMs: Long = 0,
         val streamUrl: String? = null,
-        val isLive: Boolean = false
+        val isLive: Boolean = false,
+        val subtitlesOn: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())

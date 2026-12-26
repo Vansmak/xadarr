@@ -30,7 +30,7 @@ sealed class RemoteCommand {
     data class TypeText(val text: String) : RemoteCommand()
     /** Voice "skip 30" / "back 10": seconds to jump in the VOD player (negative = back). */
     data class Seek(val seconds: Int) : RemoteCommand()
-    /** Voice "subtitles on/off" in the VOD player. */
+    /** Voice/phone "subtitles on/off" in the VOD player (the toggle is resolved by WebAppServer). */
     data class Subtitles(val on: Boolean) : RemoteCommand()
     /** Voice/phone "open the guide / favourites / recents / music / home". */
     data class Open(val screen: String) : RemoteCommand()
@@ -61,7 +61,11 @@ class RemoteCommandBus @Inject constructor() {
     @Volatile var pendingGuideCategory: String? = null
 
     /** What Live TV is showing right now (null when not on Live TV), for voice "this game" / "what's on". */
-    data class LiveNow(val channelId: String, val number: String, val name: String, val group: String, val program: String?)
+    data class LiveNow(
+        val channelId: String, val number: String, val name: String, val group: String, val program: String?,
+        /** Where "previous channel" (tap Right) goes: name to number, or null. */
+        val previous: Pair<String, String>? = null,
+    )
     @Volatile var liveNow: LiveNow? = null
 
     fun emit(command: RemoteCommand) {

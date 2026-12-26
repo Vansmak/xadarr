@@ -533,7 +533,7 @@ class MainActivity : ComponentActivity() {
                     is com.arflix.tv.data.repository.RemoteCommand.Seek,
                     is com.arflix.tv.data.repository.RemoteCommand.Subtitles -> Unit   // PlayerScreen handles them
                     is com.arflix.tv.data.repository.RemoteCommand.Open -> when (command.screen) {
-                        "guide", "favorites", "recents" -> {
+                        "guide", "favorites", "recents", "shows", "movies" -> {
                             // pendingOpenGuide is set by WebAppServer; LiveTvScreen opens the guide
                             // right away if it is showing, else once it appears.
                             navigateHomeSignal.value++

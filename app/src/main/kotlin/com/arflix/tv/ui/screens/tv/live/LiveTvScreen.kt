@@ -1050,7 +1050,12 @@ fun LiveTvScreen(
     /** Voice/phone: open the guide, on [categoryId] ("fav", "recent") if given. */
     fun openGuideFromRemote(categoryId: String) {
         exitFullScreenPlayback()
-        if (categoryId.isNotEmpty()) selectedCategoryId = categoryId   // after: exit may pick the playing channel's group
+        val id = when (categoryId) {
+            "lib:shows" -> playlistGroupCategoryId(ShowsChannelGroup)
+            "lib:movies" -> playlistGroupCategoryId(MoviesChannelGroup)
+            else -> categoryId
+        }
+        if (id.isNotEmpty()) selectedCategoryId = id   // after: exit may pick the playing channel's group
     }
 
     // Remote Mode — when a target is set, channel selection dispatches to that device
@@ -1170,8 +1175,9 @@ fun LiveTvScreen(
     // currentStreamUrl's raw-snapshot fallback (still in place, fixes the category-scoped
     // playingChannel lookup) this should cover the case fully now.
     var remoteSearchQuery by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(playingChannelId) {   // voice API: what's on (refreshed for the EPG while it plays)
-        while (true) { viewModel.publishLiveNow(playingChannelId); delay(60_000) }
+    LaunchedEffect(playingChannelId, previousChannelId) {   // voice API: what's on (+ EPG refresh while it plays)
+        // previous = exactly what returnToPreviousChannel() would tune (library rows are skipped there too)
+        while (true) { viewModel.publishLiveNow(playingChannelId, previousChannelId?.takeUnless { isLibraryChannelId(it) }); delay(60_000) }
     }
     DisposableEffect(viewModel) { onDispose { viewModel.publishLiveNow(null) } }
     LaunchedEffect(viewModel) {   // voice "open the guide" sent from another screen

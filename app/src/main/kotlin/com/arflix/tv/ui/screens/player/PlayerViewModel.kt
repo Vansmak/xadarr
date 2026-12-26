@@ -2024,6 +2024,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun selectSubtitle(subtitle: Subtitle) {
+        playerStateHolder.update { it.copy(subtitlesOn = true) }
         hasManualSubtitleSelection = true
         subtitleSelectionJob?.cancel()
         _uiState.value = _uiState.value.copy(
@@ -2049,6 +2050,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun disableSubtitles() {
+        playerStateHolder.update { it.copy(subtitlesOn = false) }
         hasManualSubtitleSelection = true
         subtitleSelectionJob?.cancel()
         _uiState.value = _uiState.value.copy(
@@ -2282,6 +2284,7 @@ class PlayerViewModel @Inject constructor(
                 positionMs = position,
                 durationMs = duration,
                 streamUrl = _uiState.value.selectedStreamUrl,
+                subtitlesOn = _uiState.value.selectedSubtitle != null,
             )
         }
 

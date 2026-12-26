@@ -236,13 +236,15 @@ class TvViewModel @Inject constructor(
         remoteCommandBus.incoming
 
     /** Live TV tells the voice API what's on (GET /api/remote/now-playing); null id = left Live TV. */
-    fun publishLiveNow(channelId: String?) {
+    fun publishLiveNow(channelId: String?, previousId: String? = null) {
         if (channelId == null) { remoteCommandBus.liveNow = null; return }
         val snap = _uiState.value.snapshot
         val ch = snap.channels.firstOrNull { it.id == channelId } ?: return
         val now = snap.nowNext[channelId]?.now
             ?.takeIf { System.currentTimeMillis() in it.startUtcMillis until it.endUtcMillis }
-        remoteCommandBus.liveNow = com.arflix.tv.data.repository.RemoteCommandBus.LiveNow(channelId, ch.chno ?: channelId, ch.name, ch.group, now?.title)
+        val prev = previousId?.takeIf { it != channelId }?.let { id -> snap.channels.firstOrNull { it.id == id } }
+            ?.let { it.name to (it.chno ?: it.id) }
+        remoteCommandBus.liveNow = com.arflix.tv.data.repository.RemoteCommandBus.LiveNow(channelId, ch.chno ?: channelId, ch.name, ch.group, now?.title, prev)
     }
 
     /** Once per voice/phone "open the guide": "" = as it was, else a category id (RemoteCommandBus.pendingGuideCategory). */

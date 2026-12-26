@@ -168,9 +168,10 @@ class WebAppServer @Inject constructor(
                     val ps = playerStateHolder.state.value
                     when {
                         ps.isPlaying || ps.isPaused -> json(JSONObject().put("mode", "player").put("title", ps.title)
-                            .put("episodeTitle", ps.episodeTitle ?: "").put("paused", ps.isPaused))
+                            .put("episodeTitle", ps.episodeTitle ?: "").put("paused", ps.isPaused).put("subtitles", ps.subtitlesOn))
                         live != null -> json(JSONObject().put("mode", "live").put("channel", live.name)
-                            .put("number", live.number).put("group", live.group).put("program", live.program ?: ""))
+                            .put("number", live.number).put("group", live.group).put("program", live.program ?: "")
+                            .put("previous", live.previous?.let { JSONObject().put("name", it.first).put("number", it.second) } ?: JSONObject.NULL))
                         else -> json(JSONObject().put("mode", "none"))
                     }
                 }
@@ -584,20 +585,27 @@ class WebAppServer @Inject constructor(
         return json(JSONObject().put("status", "ok"))
     }
 
-    /** {"on": true|false}. VOD player only. */
+    /** {"on": true | false | "toggle"} → {"status":"ok","on": <new state>}. VOD player only. */
     private fun handleRemoteSubtitles(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val body = remoteBody(session)
-        if (body == null || !body.has("on")) return json(JSONObject().put("status", "error").put("message", "need {\"on\": true|false}"))
-        remoteCommandBus.emit(RemoteCommand.Subtitles(body.optBoolean("on")))
-        return json(JSONObject().put("status", "ok"))
+        val raw = body?.opt("on")
+        val on = when {
+            raw == "toggle" -> !playerStateHolder.state.value.subtitlesOn
+            raw is Boolean -> raw
+            raw is String && raw.lowercase() in setOf("true", "false") -> raw.lowercase() == "true"
+            else -> return json(JSONObject().put("status", "error").put("message", "need {\"on\": true | false | \"toggle\"}"))
+        }
+        remoteCommandBus.emit(RemoteCommand.Subtitles(on))
+        return json(JSONObject().put("status", "ok").put("on", on))
     }
 
-    /** {"screen": "guide" | "favorites" | "recents" | "music" | "home"}. */
+    /** {"screen": "guide" | "favorites" | "recents" | "shows" | "movies" | "music" | "home"}. */
     private fun handleRemoteOpen(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val screen = remoteBody(session)?.optString("screen")?.trim()?.lowercase().orEmpty()
-        val guideCategory = mapOf("guide" to "", "favorites" to "fav", "recents" to "recent")
+        val guideCategory = mapOf("guide" to "", "favorites" to "fav", "recents" to "recent",
+            "shows" to "lib:shows", "movies" to "lib:movies")   // guide groups, see LiveTvScreen.openGuideFromRemote
         if (screen !in guideCategory && screen !in setOf("music", "home")) {
-            return json(JSONObject().put("status", "error").put("message", "screen must be guide, favorites, recents, music or home"))
+            return json(JSONObject().put("status", "error").put("message", "screen must be guide, favorites, recents, shows, movies, music or home"))
         }
         // Before emit: LiveTvScreen may read it first.
         guideCategory[screen]?.let { remoteCommandBus.pendingGuideCategory = it }
