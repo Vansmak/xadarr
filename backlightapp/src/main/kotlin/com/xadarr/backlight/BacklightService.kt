@@ -129,7 +129,11 @@ class BacklightService : Service() {
     /** WLED live override set (music mode from Home Assistant): don't send, don't switch it off. */
     @Volatile private var musicMode = false
     /** Something else (the phone's music app) is streaming to the strip: don't fight it. */
-    @Volatile private var otherSender = false
+    private val otherSender get() = SystemClock.uptimeMillis() < otherSenderUntil
+    /** Once the phone's Art-Net is seen, stay quiet this long after the last sighting: while we
+     *  also send, WLED reports whichever packet came last, so polls catch the phone only some of
+     *  the time and the two fought (white flicker during music, 2026-12-26). */
+    @Volatile private var otherSenderUntil = 0L
     private var lastStateCheck = 0L
     private val stateExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -154,7 +158,7 @@ class BacklightService : Service() {
                 ic.disconnect()
                 val live = Regex("\"live\"\\s*:\\s*(true|false)").find(info)?.groupValues?.get(1) == "true"
                 val mode = Regex("\"lm\"\\s*:\\s*\"([^\"]*)\"").find(info)?.groupValues?.get(1) ?: ""
-                otherSender = live && mode.isNotEmpty() && !mode.startsWith("DDP")
+                if (live && mode.isNotEmpty() && !mode.startsWith("DDP")) otherSenderUntil = SystemClock.uptimeMillis() + 30_000
             }   // unreachable: keep the last answer
         }
     }
@@ -254,7 +258,7 @@ class BacklightService : Service() {
             val h = handler ?: return
             val t0 = SystemClock.uptimeMillis()
             val now = SystemClock.uptimeMillis()
-            if (screenOn && now - lastStateCheck > 3_000) { lastStateCheck = now; checkStripOn() }
+            if (screenOn && now - lastStateCheck > (if (otherSender) 3_000 else 1_000)) { lastStateCheck = now; checkStripOn() }
             if (screenOn && ((stripOn && !musicMode && !otherSender) || now < testUntil)) {
                 readFrame()
                 val e = edges
