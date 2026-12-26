@@ -81,13 +81,33 @@ const val MUSIC_AWAKE_CHECK_MS = 60 * 60_000L
 const val MUSIC_AWAKE_GRACE_MS = 60_000L
 const val MUSIC_KEEP_AWAKE_AFTER_STOP_MS = 3 * 60_000L
 
-/** Holds the screen on while [enabled]; released when it flips off or the screen leaves. */
+/**
+ * Holds the screen on while [enabled]; released when it flips off or the screen leaves.
+ * Also reports "playing" through a MediaSession: Android TV starts the system screensaver on its
+ * own remote-idle timer whatever keepScreenOn says, unless an app's session is PLAYING. Without
+ * it the launcher's screensaver covered the Music screen before ours (Joe, 2026-12-26). Kept in
+ * this package (not util.KeepAwake) so the standalone Xadarr Music app compiles it too.
+ */
 @Composable
 fun KeepScreenOn(enabled: Boolean) {
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(view, enabled) {
         view.keepScreenOn = enabled
-        onDispose { view.keepScreenOn = false }
+        val session = if (enabled) runCatching {
+            android.media.session.MediaSession(view.context, "XadarrMusicAwake").apply {
+                setPlaybackState(
+                    android.media.session.PlaybackState.Builder()
+                        .setState(android.media.session.PlaybackState.STATE_PLAYING,
+                            android.media.session.PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                        .build()
+                )
+                isActive = true
+            }
+        }.getOrNull() else null
+        onDispose {
+            view.keepScreenOn = false
+            session?.run { runCatching { isActive = false; release() } }
+        }
     }
 }
 
