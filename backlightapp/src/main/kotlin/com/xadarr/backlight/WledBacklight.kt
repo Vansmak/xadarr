@@ -126,6 +126,9 @@ internal class EdgeSampler(private val n: Int) {
         }
         val out = orient(t, reversed).copyOf()
         out[0] = 0xFF.toByte(); out[1] = 0xFF.toByte(); out[2] = 0xFF.toByte()
+        // Last LED white too: if it isn't at the very end of the strip, the LED count is wrong.
+        val e = (n - 1) * 3
+        out[e] = 0xFF.toByte(); out[e + 1] = 0xFF.toByte(); out[e + 2] = 0xFF.toByte()
         return out
     }
     private var px = IntArray(0)

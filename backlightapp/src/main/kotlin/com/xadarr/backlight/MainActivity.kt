@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         reverseBtn = button { BacklightSettings.setReversed(this, !BacklightSettings.reversed); refresh() }
         testBtn = button {
             BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
-            status.text = "Test: left side red, top green, right side blue; the white LED is where the strip starts"
+            status.text = "Test: left side red, top green, right side blue; white LEDs mark both ends of the strip"
         }
         shiftBtn = button {
             val next = BacklightSettings.shift + 1
