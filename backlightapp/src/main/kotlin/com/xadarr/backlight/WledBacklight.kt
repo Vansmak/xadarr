@@ -183,7 +183,7 @@ internal class EdgeSampler(private val n: Int) {
 
     /** Average a band: a0..a1 across the depth, s0 to s1 along the edge (widened for overlap). */
     private fun put(led: Int, a0: Int, a1: Int, s0: Float, s1: Float, vertical: Boolean) {
-        val pad = (s1 - s0) * 0.5f
+        val pad = (s1 - s0) * 1.0f   // wide overlap: neighbouring LEDs blend into a soft gradient
         val lim = if (vertical) H - 1 else W - 1
         val b0 = (s0 - pad).toInt().coerceIn(0, lim)
         val b1 = (s1 + pad).toInt().coerceIn(b0, lim)
@@ -202,8 +202,8 @@ internal class EdgeSampler(private val n: Int) {
 
     private fun fill(from: Int, to: Int, r: Int, g: Int, b: Int) { for (i in from until to) blend(i, r, g, b) }
 
-    /** Smoothing: ~0.1 s to settle at 30 fps; cuts still feel instant, grain doesn't flicker. */
-    private val K = 0.3f
+    /** Smoothing: ~0.6 s to settle at 30 fps (Joe: 0.3 was too jumpy); a gentle fade, not a flash. */
+    private val K = 0.15f
     private fun blend(led: Int, r: Int, g: Int, b: Int) {
         val o = led * 3
         smooth[o] += (r - smooth[o]) * K
