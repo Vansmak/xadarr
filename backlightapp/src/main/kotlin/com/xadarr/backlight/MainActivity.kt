@@ -61,11 +61,16 @@ class MainActivity : Activity() {
             BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
             status.text = "Test: left side red, top green, right side blue; white LEDs mark both ends of the strip"
         }
-        shiftBtn = button {
-            val next = BacklightSettings.shift + 1
-            BacklightSettings.setShift(this, if (next > 10) -10 else next)
-            BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
-            refresh()
+        // Left/Right on the remote slide the colours that way along the top (Joe: one-way cycling
+        // went the wrong way with no way back). OK puts it back to 0.
+        shiftBtn = button { nudgeShift(null) }
+        shiftBtn.setOnKeyListener { _, code, ev ->
+            if (ev.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (code) {
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> { nudgeShift(+1); true }
+                android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> { nudgeShift(-1); true }
+                else -> false
+            }
         }
         listOf(toggleBtn, hostBtn, ledsBtn, reverseBtn, shiftBtn, testBtn).forEach { root.addView(it) }
         setContentView(root)
@@ -97,6 +102,13 @@ class MainActivity : Activity() {
         if (!BacklightSettings.enabled) BacklightCapture.stop(this)
     }
 
+    /** [by] null = back to 0. Positive shift moves colours counter-clockwise (leftward along the top). */
+    private fun nudgeShift(by: Int?) {
+        BacklightSettings.setShift(this, if (by == null) 0 else BacklightSettings.shift + by)
+        BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
+        refresh()
+    }
+
     private fun refresh() {
         status.text = when {
             !BacklightSettings.enabled -> "Off"
@@ -109,7 +121,7 @@ class MainActivity : Activity() {
         ledsBtn.text = "LEDs: ${BacklightSettings.ledCount}"
         reverseBtn.text = "Direction: " + if (BacklightSettings.reversed) "starts bottom-right" else "starts bottom-left"
         testBtn.text = "Show test pattern (15 s)"
-        shiftBtn.text = "Corner shift: ${BacklightSettings.shift} (press to slide 1 LED)"
+        shiftBtn.text = "Corner shift: ${-BacklightSettings.shift}   ◀ ▶ slide · OK resets"
     }
 
     private fun button(onClick: () -> Unit): Button {
