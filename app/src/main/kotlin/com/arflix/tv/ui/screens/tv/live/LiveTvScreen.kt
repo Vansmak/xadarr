@@ -1055,7 +1055,10 @@ fun LiveTvScreen(
             "lib:movies" -> playlistGroupCategoryId(MoviesChannelGroup)
             else -> categoryId
         }
-        if (id.isNotEmpty()) selectedCategoryId = id   // after: exit may pick the playing channel's group
+        if (id.isNotEmpty()) {
+            selectedCategoryId = id   // after: exit may pick the playing channel's group
+            alignedOnEntry = true     // the entry alignment must not move it back to the playing channel's group
+        }
     }
 
     // Remote Mode — when a target is set, channel selection dispatches to that device
