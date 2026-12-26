@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var ledsBtn: Button
     private lateinit var reverseBtn: Button
     private lateinit var testBtn: Button
+    private lateinit var shiftBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,7 +61,13 @@ class MainActivity : Activity() {
             BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
             status.text = "Test: left side red, top green, right side blue; the white LED is where the strip starts"
         }
-        listOf(toggleBtn, hostBtn, ledsBtn, reverseBtn, testBtn).forEach { root.addView(it) }
+        shiftBtn = button {
+            val next = BacklightSettings.shift + 1
+            BacklightSettings.setShift(this, if (next > 10) -10 else next)
+            BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
+            refresh()
+        }
+        listOf(toggleBtn, hostBtn, ledsBtn, reverseBtn, shiftBtn, testBtn).forEach { root.addView(it) }
         setContentView(root)
         toggleBtn.requestFocus()
         refresh()
@@ -83,6 +90,7 @@ class MainActivity : Activity() {
         i.getStringExtra("host")?.let { BacklightSettings.setHost(this, it) }
         if (i.hasExtra("leds")) BacklightSettings.setLedCount(this, i.getIntExtra("leds", BacklightSettings.ledCount).toString())
         if (i.hasExtra("reversed")) BacklightSettings.setReversed(this, i.getBooleanExtra("reversed", false))
+        if (i.hasExtra("shift")) BacklightSettings.setShift(this, i.getIntExtra("shift", 0))
         if (i.getBooleanExtra("test", false)) BacklightService.testUntil = android.os.SystemClock.uptimeMillis() + 15_000
         if (i.hasExtra("enabled")) BacklightSettings.setEnabled(this, i.getBooleanExtra("enabled", false))
         if (i.hasExtra("host") || i.hasExtra("leds")) BacklightCapture.reload(this)
@@ -101,6 +109,7 @@ class MainActivity : Activity() {
         ledsBtn.text = "LEDs: ${BacklightSettings.ledCount}"
         reverseBtn.text = "Direction: " + if (BacklightSettings.reversed) "starts bottom-right" else "starts bottom-left"
         testBtn.text = "Show test pattern (15 s)"
+        shiftBtn.text = "Corner shift: ${BacklightSettings.shift} (press to slide 1 LED)"
     }
 
     private fun button(onClick: () -> Unit): Button {

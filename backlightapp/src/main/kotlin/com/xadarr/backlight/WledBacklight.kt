@@ -32,6 +32,8 @@ object BacklightSettings {
     @Volatile var ledCount = DEFAULT_LEDS; private set
     /** Strip wired the other way round: starts bottom-right, up the right, across, down the left. */
     @Volatile var reversed = false; private set
+    /** LEDs to slide the picture counter-clockwise (left side down, top leftward); fixes corners that land late. */
+    @Volatile var shift = 0; private set
     private var loaded = false
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -43,6 +45,7 @@ object BacklightSettings {
         host = p.getString("host", "") ?: ""
         ledCount = p.getInt("leds", DEFAULT_LEDS)
         reversed = p.getBoolean("reversed", false)
+        shift = p.getInt("shift", 0)
         loaded = true
     }
 
@@ -71,6 +74,11 @@ object BacklightSettings {
         prefs(ctx).edit().putBoolean("reversed", on).apply()
     }
 
+    fun setShift(ctx: Context, value: Int) {
+        load(ctx); shift = value.coerceIn(-20, 20)
+        prefs(ctx).edit().putInt("shift", shift).apply()
+    }
+
     fun summary(): String = when {
         !enabled -> "Off"
         host.isBlank() -> "On · no address"
@@ -94,11 +102,17 @@ internal class EdgeSampler(private val n: Int) {
     private val oriented = ByteArray(n * 3)
 
     /** What goes on the wire: [bytes] in the strip's own order. */
-    fun output(reversed: Boolean): ByteArray {
-        if (!reversed) return bytes
+    fun output(reversed: Boolean): ByteArray = orient(bytes, reversed)
+
+    /** Logical (clockwise from bottom-left) colours -> strip order, slid by [BacklightSettings.shift]. */
+    private fun orient(src: ByteArray, reversed: Boolean): ByteArray {
+        val k = BacklightSettings.shift
+        if (!reversed && k == 0) return src
         for (i in 0 until n) {
-            val a = i * 3; val b = (n - 1 - i) * 3
-            oriented[a] = bytes[b]; oriented[a + 1] = bytes[b + 1]; oriented[a + 2] = bytes[b + 2]
+            val logical = if (reversed) n - 1 - i else i
+            val b = (logical + k).coerceIn(0, n - 1) * 3
+            val a = i * 3
+            oriented[a] = src[b]; oriented[a + 1] = src[b + 1]; oriented[a + 2] = src[b + 2]
         }
         return oriented
     }
@@ -110,9 +124,7 @@ internal class EdgeSampler(private val n: Int) {
             val c = when { i < nLeft -> 0; i < nLeft + nTop -> 1; else -> 2 }
             t[i * 3 + c] = 0xC0.toByte()
         }
-        val out = if (reversed) ByteArray(n * 3).also { r ->
-            for (i in 0 until n) System.arraycopy(t, (n - 1 - i) * 3, r, i * 3, 3)
-        } else t
+        val out = orient(t, reversed).copyOf()
         out[0] = 0xFF.toByte(); out[1] = 0xFF.toByte(); out[2] = 0xFF.toByte()
         return out
     }
