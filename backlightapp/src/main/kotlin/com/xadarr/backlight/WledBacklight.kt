@@ -147,11 +147,12 @@ internal class EdgeSampler(private val wire: Int, layout: IntArray? = null) {
     fun testPattern(reversed: Boolean): ByteArray {
         val t = ByteArray(n * 3)
         for (i in 0 until n) {
-            // Corner LEDs: top-left yellow, top-right cyan, so a fold shows up.
+            // 
             val a = nLeft; val b = a + nTL; val c = b + nTop; val d = c + nTR
-            val corner = if (BacklightSettings.darkCorners) 0 else 0xC0
-            val (r, g, bl) = when { i < a -> Triple(0xC0, 0, 0); i < b -> Triple(corner, corner, 0)
-                i < c -> Triple(0, 0xC0, 0); i < d -> Triple(0, corner, corner); else -> Triple(0, 0, 0xC0) }
+            // Corner LEDs bright white in the test so the fold is easy to find behind the TV.
+            val w = 0xFF
+            val (r, g, bl) = when { i < a -> Triple(0xC0, 0, 0); i < b -> Triple(w, w, w)
+                i < c -> Triple(0, 0xC0, 0); i < d -> Triple(w, w, w); else -> Triple(0, 0, 0xC0) }
             t[i * 3] = r.toByte(); t[i * 3 + 1] = g.toByte(); t[i * 3 + 2] = bl.toByte()
         }
         val out = orient(t, reversed).copyOf()
