@@ -1633,6 +1633,7 @@ fun PlayerScreen(
                 )
                 viewModel.reportServerSessionExit(exoPlayer.currentPosition, safeDuration)
             }
+            runCatching { viewModel.clearNowPlaying() }
             runCatching { exoPlayer.release() }
             // Restore the system stream volume if the player left it at zero.
             // setStreamVolume(STREAM_MUSIC, 0) silences HDMI ARC, optical, and

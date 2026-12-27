@@ -2270,6 +2270,13 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    // Leaving the player: progress/watched are already saved and the player is released, so
+    // drop the last "paused" snapshot or /api/remote/now-playing keeps reporting the old title
+    // over live TV.
+    fun clearNowPlaying() {
+        playerStateHolder.reset()
+    }
+
     fun saveProgress(position: Long, duration: Long, progressPercent: Int, isPlaying: Boolean, playbackState: Int) {
         if (duration <= 0) return
 
