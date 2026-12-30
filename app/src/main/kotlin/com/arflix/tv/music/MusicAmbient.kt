@@ -226,7 +226,7 @@ fun MusicAmbient(
 ) {
     val context = LocalContext.current
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AmbientBackdrop()
+        AmbientBackdrop(imageUrl)
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val narrow = maxWidth < 600.dp
             var drift by remember { mutableStateOf(0f to 0f) }
@@ -368,13 +368,20 @@ fun MusicAmbient(
  * text to read in daylight. With no network the screen just stays dark.
  */
 @Composable
-private fun AmbientBackdrop() {
+private fun AmbientBackdrop(coverUrl: String?) {
     val context = LocalContext.current
     val night by produceState(SunClock.nightLevel(GlassMode.AUTO, System.currentTimeMillis())) {
         while (true) {
             delay(60_000)
             value = SunClock.nightLevel(GlassMode.AUTO, System.currentTimeMillis())
         }
+    }
+    // Joe, 2026-12-29: the TV backlight now takes its mood palette from the cover art, so the
+    // screensaver shows the cover too -- blurred, colour-rich and slowly drifting -- and the screen,
+    // the strip and the art all come from one picture. Earth View only when there's no cover.
+    if (coverUrl != null) {
+        CoverGlowBackdrop(coverUrl, night)
+        return
     }
     var shot by remember { mutableStateOf(EarthView.next(context)) }
     LaunchedEffect(Unit) {
@@ -397,6 +404,41 @@ private fun AmbientBackdrop() {
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
         0f to Color.Black.copy(alpha = 0.30f), 0.3f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.45f))))
     if (night > 0f) Box(Modifier.fillMaxSize().background(Color(0xFF3A1E00).copy(alpha = 0.22f * night)))
+}
+
+/**
+ * The cover as a living backdrop: decoded tiny and stretched (blur that works on the Shield's
+ * Android 11), saturation pushed so its colours glow, breathing slowly in scale, and darkened
+ * enough for the white screensaver text. Cross-fades to the next cover with the song.
+ */
+@Composable
+private fun CoverGlowBackdrop(url: String, night: Float) {
+    val context = LocalContext.current
+    val breathe = androidx.compose.animation.core.rememberInfiniteTransition(label = "cover-breathe")
+    val k by breathe.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            tween(20_000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "k",
+    )
+    Crossfade(targetState = url, animationSpec = tween(2_500), label = "cover-glow") { u ->
+        AsyncImage(
+            model = ImageRequest.Builder(context).data(u).size(32).build(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.6f) }),
+            modifier = Modifier.fillMaxSize().blur(24.dp).graphicsLayer {
+                val s = 1.15f + 0.10f * k
+                scaleX = s; scaleY = s
+                rotationZ = -3f + 6f * k
+            },
+        )
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f + 0.18f * night)))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+        0f to Color.Black.copy(alpha = 0.25f), 0.35f to Color.Transparent, 0.65f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.45f))))
 }
 
 /** How long each landscape stays up, slowly panning, before fading to the next. */
