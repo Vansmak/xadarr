@@ -305,6 +305,8 @@ fun LiveTvScreen(
     // same way pinnedProviderChannels are, below. See project_nostalgex_style_media_channel memory.
     val showsGuideSchedule by viewModel.showsGuideSchedule.collectAsStateWithLifecycle()
     val movieGuide by viewModel.movieGuide.collectAsStateWithLifecycle()
+    val watchlistItems by viewModel.watchlistItems.collectAsStateWithLifecycle()
+    val watchlistGuide = remember(watchlistItems, showsGuideSchedule, movieGuide) { WatchlistGuide(watchlistItems, showsGuideSchedule, movieGuide) }
     val allMusicPlaylists by viewModel.musicPlaylists.collectAsStateWithLifecycle()
     val hiddenMusicPlaylists by viewModel.hiddenMusicPlaylists.collectAsStateWithLifecycle()
     // Most recently played first (MA's order); playlists hidden from the guide left out.
@@ -380,6 +382,7 @@ fun LiveTvScreen(
         "pinned=${pinnedProviderChannels.size}:${pinnedProviderChannels.joinToString(",") { it.id }}:" +
         "shows=${showsGuideSchedule.size}:" +
         "movies=${movieGuide.movies.size}/${movieGuide.premiering.size}:" +
+        "watch=${watchlistItems.joinToString(",") { watchlistChannelId(it) }}:" +
         "music=${musicPlaylists.size}:${musicPlaylists.joinToString(",") { it.uri }.hashCode()}:np=${nowPlayingItems.joinToString(",") { it.uri }}:" +
         "ephemeral=${ephemeralSearchPick?.id}"
     LaunchedEffect(channelsIdentitySignature) {
@@ -394,6 +397,7 @@ fun LiveTvScreen(
             pinnedProviderChannels.map { it.toIptvChannel(PinnedChannelsGroup) } +
             showsGuideSchedule.map { it.toIptvChannel() } +
             movieGuide.toIptvChannels() +
+            watchlistGuide.toIptvChannels() +
             musicGuideItems.toMusicChannels() +
             listOfNotNull(ephemeralSearchPick)
         if (snapshot.isEmpty()) {
@@ -598,13 +602,13 @@ fun LiveTvScreen(
     // pinnedProviderChannels/ephemeralSearchPick are merged into the channel list above, just
     // for the nowNext map instead, since IptvSnapshot keeps the two decoupled (channels vs.
     // nowNext keyed separately by id).
-    val effectiveSnapshotNowNext = remember(state.snapshot.nowNext, showsGuideSchedule, movieGuide, musicGuideItems, musicTracks, musicLineups, guideClockMillis) {
-        if (showsGuideSchedule.isEmpty() && movieGuide.movies.isEmpty() && movieGuide.premiering.isEmpty() && musicGuideItems.isEmpty()) {
+    val effectiveSnapshotNowNext = remember(state.snapshot.nowNext, showsGuideSchedule, movieGuide, watchlistGuide, musicGuideItems, musicTracks, musicLineups, guideClockMillis) {
+        if (showsGuideSchedule.isEmpty() && movieGuide.movies.isEmpty() && movieGuide.premiering.isEmpty() && watchlistItems.isEmpty() && musicGuideItems.isEmpty()) {
             state.snapshot.nowNext
         } else {
             state.snapshot.nowNext + showsGuideSchedule.associate {
                 "$ShowsChannelIdPrefix${it.seriesId}" to it.toIptvNowNext(guideClockMillis)
-            } + movieGuide.toIptvNowNext(guideClockMillis) + musicGuideItems.toMusicNowNext(guideClockMillis, musicTracks, musicLineups)
+            } + movieGuide.toIptvNowNext(guideClockMillis) + watchlistGuide.toIptvNowNext(guideClockMillis) + musicGuideItems.toMusicNowNext(guideClockMillis, musicTracks, musicLineups)
         }
     }
     val currentNowNext = remember(playingChannelId, playingCatchupProgram, effectiveSnapshotNowNext) {
@@ -1053,6 +1057,7 @@ fun LiveTvScreen(
         val id = when (categoryId) {
             "lib:shows" -> playlistGroupCategoryId(ShowsChannelGroup)
             "lib:movies" -> playlistGroupCategoryId(MoviesChannelGroup)
+            "lib:watchlist" -> playlistGroupCategoryId(WatchlistChannelGroup)
             else -> categoryId
         }
         if (id.isNotEmpty()) {
@@ -1085,20 +1090,21 @@ fun LiveTvScreen(
         return true
     }
 
+    // watchlistGuide.libraryId: a Watchlist row acts as the Shows/Movies row for the same title.
     fun showEntryFor(channelId: String?) =
-        channelId?.removePrefix(ShowsChannelIdPrefix)?.toIntOrNull()
-            ?.takeIf { channelId.startsWith(ShowsChannelIdPrefix) }
+        watchlistGuide.libraryId(channelId)?.takeIf { it.startsWith(ShowsChannelIdPrefix) }?.removePrefix(ShowsChannelIdPrefix)?.toIntOrNull()
             ?.let { id -> showsGuideSchedule.find { it.seriesId == id } }
     fun libraryMovieFor(channelId: String?) =
-        channelId?.takeIf { it.startsWith(MovieChannelIdPrefix) }?.removePrefix(MovieChannelIdPrefix)?.toIntOrNull()
+        watchlistGuide.libraryId(channelId)?.takeIf { it.startsWith(MovieChannelIdPrefix) }?.removePrefix(MovieChannelIdPrefix)?.toIntOrNull()
             ?.let { id -> movieGuide.movies.find { it.tmdbId == id } }
     fun premiereFor(channelId: String?) =
-        channelId?.takeIf { it.startsWith(PremiereChannelIdPrefix) }?.removePrefix(PremiereChannelIdPrefix)?.toIntOrNull()
+        watchlistGuide.libraryId(channelId)?.takeIf { it.startsWith(PremiereChannelIdPrefix) }?.removePrefix(PremiereChannelIdPrefix)?.toIntOrNull()
             ?.let { id -> movieGuide.premiering.find { it.tmdbId == id } }
 
     // Backdrop for the preview box when a library row is highlighted.
     fun libraryArtFor(channel: EnrichedChannel?): String? =
         showEntryFor(channel?.id)?.fanart ?: libraryMovieFor(channel?.id)?.fanart ?: premiereFor(channel?.id)?.fanart
+            ?: watchlistGuide.itemFor(channel?.id)?.backdrop
             ?: musicArtFor(musicGuideItems.musicItemFor(channel?.id), musicTracks, musicLineups, guideClockMillis)
 
     // Highlighting a Shows/Movies row swaps the top preview + info to that title (Joe,
@@ -1111,9 +1117,9 @@ fun LiveTvScreen(
         playingCatchupProgram = null
     }
 
-    fun playLibraryEpisode(entry: com.arflix.tv.data.repository.ShowGuideEntry, season: Int, episode: Int) {
+    fun playLibraryEpisode(entry: com.arflix.tv.data.repository.ShowGuideEntry, season: Int, episode: Int, fromId: String) {
         val tvdbId = entry.tvdbId ?: return
-        markLibraryReturn("$ShowsChannelIdPrefix${entry.seriesId}")
+        markLibraryReturn(fromId)
         fsScope.launch {
             viewModel.resolveShowTmdbRef(tvdbId)?.let { (mediaType, tmdbId) ->
                 onNavigateToPlayer(mediaType, tmdbId, season, episode, null, null, null, null, null, false)
@@ -1121,10 +1127,10 @@ fun LiveTvScreen(
         }
     }
 
-    fun openShowDetails(entry: com.arflix.tv.data.repository.ShowGuideEntry) {
+    fun openShowDetails(entry: com.arflix.tv.data.repository.ShowGuideEntry, fromId: String) {
         val tvdbId = entry.tvdbId ?: return
-        reopenMenuAfterDetails = "$ShowsChannelIdPrefix${entry.seriesId}"
-        markLibraryReturn("$ShowsChannelIdPrefix${entry.seriesId}")
+        reopenMenuAfterDetails = fromId
+        markLibraryReturn(fromId)
         fsScope.launch {
             viewModel.resolveShowTmdbRef(tvdbId)?.let { (type, tmdbId) -> onNavigateToDetails(type, tmdbId) }
         }
@@ -2170,13 +2176,10 @@ fun LiveTvScreen(
                         viewModel.pinProviderStream(stream)
                     }
                 },
-                // Deliberately not wired: the guide's search is for live TV only — the channels
-                // already in the lineup, what is on them, and anything in the providers' full
-                // catalogue that can be added to it. Movies and shows belong to the Search entry
-                // in the nav rail, which searches TMDB and clicks through to Details where the
-                // watchlist and Episeerr rule paths live. Having both here duplicated that screen
-                // and pushed programme results further down a list they were already losing.
-                // (SearchOverlay's onMediaSearch defaults to empty, so the section stays hidden.)
+                // Movies and shows from TMDB, library or not; a pick opens Details, where + adds it.
+                // Unwired 2026-09-09 while Find did this job; Find lost its search box 2026-09-30
+                // and this stayed off, so only library titles showed (Joe, 2026-12-31).
+                onMediaSearch = { q -> viewModel.searchMedia(q) },
                 onPickMedia = { media ->
                     searchOpen = false
                     onNavigateToDetails(media.mediaType, media.id)
@@ -2246,7 +2249,36 @@ fun LiveTvScreen(
             },
         )
 
-        libraryMenuChannel?.takeIf { !isMusicChannelId(it.id) }?.let { menuCh ->
+        (libraryMenuChannel?.takeIf { isWatchlistChannelId(it.id) }
+            ?: libraryCellTarget?.first?.takeIf { isWatchlistChannelId(it.id) && watchlistGuide.libraryId(it.id) == null })?.let { ch ->
+            WatchlistItemMenu(
+                channelId = ch.id,
+                watchlist = watchlistGuide,
+                onDetails = { item ->
+                    reopenMenuAfterDetails = ch.id
+                    markLibraryReturn(ch.id)
+                    onNavigateToDetails(item.mediaType, item.id)
+                },
+                onChangeRule = { rulePickerShow = it },
+                onRemove = { item ->
+                    viewModel.removeFromWatchlist(item)
+                    guideMessage = "Removed ${item.title} from your watchlist"
+                },
+                onClose = { refocus ->
+                    libraryMenuChannel = null
+                    libraryCellTarget = null
+                    musicMenuClosedAt = android.os.SystemClock.uptimeMillis()
+                    if (refocus) focusChannelList(ch.id)
+                },
+            )
+        }
+        WatchlistRowGuard(watchlistGuide, viewModel.watchlistLoaded.collectAsStateWithLifecycle().value, playingChannelId, enrichedState.value.index.byId) { next ->
+            playingChannelId = next ?: previousChannelId ?: LiveTvResumeMemory.current()?.first
+            if (next == null && selectedCategoryId == playlistGroupCategoryId(WatchlistChannelGroup)) selectedCategoryId = "fav"
+            focusChannelList(playingChannelId)
+        }
+
+        libraryMenuChannel?.takeIf { !isMusicChannelId(it.id) && !isWatchlistChannelId(it.id) }?.let { menuCh ->
             val showEntry = showEntryFor(menuCh.id)
             val movie = libraryMovieFor(menuCh.id)
             val premiere = premiereFor(menuCh.id)
@@ -2275,7 +2307,7 @@ fun LiveTvScreen(
                     when (action.id) {
                         "info" -> {
                             when {
-                                showEntry != null -> openShowDetails(showEntry)
+                                showEntry != null -> openShowDetails(showEntry, menuCh.id)
                                 movie != null -> {
                                     reopenMenuAfterDetails = menuCh.id
                                     markLibraryReturn(menuCh.id)
@@ -2385,7 +2417,7 @@ fun LiveTvScreen(
             )
         }
 
-        libraryCellTarget?.takeIf { !isMusicChannelId(it.first.id) }?.let { (cellChannel, cellProgram) ->
+        libraryCellTarget?.takeIf { !isMusicChannelId(it.first.id) && watchlistGuide.libraryId(it.first.id) != null }?.let { (cellChannel, cellProgram) ->
             val showEntry = showEntryFor(cellChannel.id)
             val movie = libraryMovieFor(cellChannel.id)
             val premiere = premiereFor(cellChannel.id)
@@ -2430,7 +2462,7 @@ fun LiveTvScreen(
                 onAction = { action ->
                     when (action.id) {
                         "play" -> when {
-                            showEntry != null && se != null -> playLibraryEpisode(showEntry, se.first, se.second)
+                            showEntry != null && se != null -> playLibraryEpisode(showEntry, se.first, se.second, cellChannel.id)
                             movie != null -> {
                                 markLibraryReturn(cellChannel.id)
                                 onNavigateToPlayer(MediaType.MOVIE, movie.tmdbId, null, null, null, null, null, null, null, false)
@@ -2455,7 +2487,7 @@ fun LiveTvScreen(
                                 guideMessage = if (ok) "Looking for a download of ${premiere.title}" else "Couldn't start the download search"
                             }
                         }
-                        "info" -> showEntry?.let { openShowDetails(it) }
+                        "info" -> showEntry?.let { openShowDetails(it, cellChannel.id) }
                         "caught_up" -> if (showEntry != null && se != null) viewModel.markShowCaughtUp(showEntry, se) { m -> guideMessage = m }
                     }
                     closeMenu()
@@ -2465,7 +2497,7 @@ fun LiveTvScreen(
         }
 
         rulePickerShow?.let { show ->
-            val showChannelId = "$ShowsChannelIdPrefix${show.seriesId}"
+            val showChannelId = focusedChannelId?.takeIf { isWatchlistChannelId(it) } ?: "$ShowsChannelIdPrefix${show.seriesId}"
             GuideRulePickerOverlay(
                 show = show,
                 // Back out of the picker without choosing -> back to the channel menu.
@@ -3043,12 +3075,13 @@ fun RawProviderStream.toIptvChannel(groupOverride: String? = null): IptvChannel 
  * real channel, never poster art.
  */
 const val ShowsChannelGroup = "Shows"
-private const val ShowsChannelIdPrefix = "show:"
+internal const val ShowsChannelIdPrefix = "show:"
 
 /** Library-backed synthetic guide groups (no real stream behind the channel row itself). */
 const val MoviesChannelGroup = "Movies"
 fun isLibraryChannelGroup(group: String?): Boolean =
-    group == ShowsChannelGroup || group == MoviesChannelGroup || group == MusicChannelGroup
+    group == ShowsChannelGroup || group == MoviesChannelGroup || group == MusicChannelGroup ||
+        group == WatchlistChannelGroup
 
 /**
  * Synthetic "Music" guide channels: one per Music Assistant playlist (com.arflix.tv.music).
@@ -3227,12 +3260,13 @@ private fun MusicGuideFeeds(viewModel: TvViewModel, playlists: List<com.arflix.t
 fun List<com.arflix.tv.music.MaMediaItem>.musicItemFor(channelId: String?): com.arflix.tv.music.MaMediaItem? =
     if (!isMusicChannelId(channelId)) null else firstOrNull { musicChannelId(it) == channelId }
 
-private const val MovieChannelIdPrefix = "movie:"
-private const val PremiereChannelIdPrefix = "movieprem:"
+internal const val MovieChannelIdPrefix = "movie:"
+internal const val PremiereChannelIdPrefix = "movieprem:"
 
 fun isLibraryChannelId(id: String?): Boolean =
     id != null && (id.startsWith(ShowsChannelIdPrefix) || id.startsWith(MovieChannelIdPrefix) ||
-        id.startsWith(PremiereChannelIdPrefix) || id.startsWith(MusicChannelIdPrefix))
+        id.startsWith(PremiereChannelIdPrefix) || id.startsWith(MusicChannelIdPrefix) ||
+        isWatchlistChannelId(id))
 
 private fun movieTitle(title: String, year: Int?) = if (year != null) "$title ($year)" else title
 

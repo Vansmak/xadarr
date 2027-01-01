@@ -599,13 +599,13 @@ class WebAppServer @Inject constructor(
         return json(JSONObject().put("status", "ok").put("on", on))
     }
 
-    /** {"screen": "guide" | "favorites" | "recents" | "shows" | "movies" | "music" | "home"}. */
+    /** {"screen": "guide" | "favorites" | "recents" | "shows" | "movies" | "watchlist" | "music" | "home"}. */
     private fun handleRemoteOpen(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val screen = remoteBody(session)?.optString("screen")?.trim()?.lowercase().orEmpty()
         val guideCategory = mapOf("guide" to "", "favorites" to "fav", "recents" to "recent",
-            "shows" to "lib:shows", "movies" to "lib:movies")   // guide groups, see LiveTvScreen.openGuideFromRemote
+            "shows" to "lib:shows", "movies" to "lib:movies", "watchlist" to "lib:watchlist")   // guide groups, see LiveTvScreen.openGuideFromRemote
         if (screen !in guideCategory && screen !in setOf("music", "home")) {
-            return json(JSONObject().put("status", "error").put("message", "screen must be guide, favorites, recents, shows, movies, music or home"))
+            return json(JSONObject().put("status", "error").put("message", "screen must be guide, favorites, recents, shows, movies, watchlist, music or home"))
         }
         // Before emit: LiveTvScreen may read it first.
         guideCategory[screen]?.let { remoteCommandBus.pendingGuideCategory = it }

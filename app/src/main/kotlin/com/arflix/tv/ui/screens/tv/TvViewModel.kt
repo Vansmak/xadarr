@@ -74,6 +74,7 @@ object GuideSessionCache {
     @Volatile var channelsSignature: String? = null
     @Volatile var shows: List<com.arflix.tv.data.repository.ShowGuideEntry> = emptyList()
     @Volatile var movies: com.arflix.tv.data.repository.MovieGuide = com.arflix.tv.data.repository.MovieGuide()
+    @Volatile var watchlistLoaded: Boolean = false
     @Volatile var musicPlaylists: List<com.arflix.tv.music.MaMediaItem> = emptyList()
     @Volatile var musicTracks: Map<String, com.arflix.tv.music.MaPlaylistTracks> = emptyMap()
 }
@@ -100,6 +101,7 @@ class TvViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val plexWatchedMigration: com.arflix.tv.data.repository.PlexWatchedMigration,
     private val invalidationBus: com.arflix.tv.data.repository.CloudSyncInvalidationBus,
+    private val watchlistRepository: com.arflix.tv.data.repository.WatchlistRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TvUiState())
@@ -339,7 +341,29 @@ class TvViewModel @Inject constructor(
         kotlinx.coroutines.flow.MutableStateFlow(GuideSessionCache.movies)
     val movieGuide: StateFlow<com.arflix.tv.data.repository.MovieGuide> = _movieGuide.asStateFlow()
 
+    // The guide's Watchlist group: the same watchlist Details and mobile Home use (Plex via
+    // Episeerr), so adds and removals anywhere in the app show up here straight away.
+    val watchlistItems: StateFlow<List<com.arflix.tv.data.model.MediaItem>> = watchlistRepository.watchlistItems
+    private val _watchlistLoaded = kotlinx.coroutines.flow.MutableStateFlow(GuideSessionCache.watchlistLoaded)
+    val watchlistLoaded: StateFlow<Boolean> = _watchlistLoaded.asStateFlow()
+
+    private suspend fun refreshWatchlist() {
+        // Coming back from Details: let an add/remove made there reach Plex before re-reading it,
+        // or the old list would put a just-removed title back.
+        if (GuideSessionCache.watchlistLoaded) kotlinx.coroutines.delay(5_000)
+        runCatching { watchlistRepository.plexWatchlistOrNull() ?: watchlistRepository.getWatchlistItems() }
+            .onSuccess {
+                GuideSessionCache.watchlistLoaded = true
+                _watchlistLoaded.value = true
+            }
+    }
+
+    fun removeFromWatchlist(item: com.arflix.tv.data.model.MediaItem) {
+        viewModelScope.launch { runCatching { watchlistRepository.removeFromWatchlist(item.mediaType, item.id) } }
+    }
+
     fun refreshShowsGuide(forceRefresh: Boolean = false) {
+        viewModelScope.launch { refreshWatchlist() }
         viewModelScope.launch {
             val shows = runCatching { sonarrRepository.getShowsGuideSchedule(forceRefresh = forceRefresh) }
                 .getOrDefault(emptyList())
@@ -1628,6 +1652,7 @@ class TvViewModel @Inject constructor(
             com.arflix.tv.ui.screens.tv.live.MoviesChannelGroup.takeIf {
                 _movieGuide.value.movies.isNotEmpty() || _movieGuide.value.premiering.isNotEmpty()
             },
+            com.arflix.tv.ui.screens.tv.live.WatchlistChannelGroup.takeIf { watchlistItems.value.isNotEmpty() },
             // Music too -- left out, its Move up/down did nothing (Joe, 2026-10-12).
             com.arflix.tv.ui.screens.tv.live.MusicChannelGroup.takeIf {
                 _musicPlaylists.value.isNotEmpty() || _musicLineups.value.isNotEmpty()

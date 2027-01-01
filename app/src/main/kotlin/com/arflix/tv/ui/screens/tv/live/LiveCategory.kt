@@ -787,6 +787,7 @@ private fun orderPlaylistGroups(
         compareBy<Map.Entry<String, Pair<String, Int>>> { entry ->
             val name = entry.value.first
             orderMap[name]?.toDouble() ?: when {
+                name == WatchlistChannelGroup && libraryAnchor != null -> libraryAnchor + 0.25
                 name == MusicChannelGroup && libraryAnchor != null -> libraryAnchor + 0.5
                 isLibraryChannelGroup(name) -> -1.0
                 else -> Double.MAX_VALUE
